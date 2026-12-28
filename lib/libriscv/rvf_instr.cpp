@@ -1,6 +1,7 @@
 #include "rvfd.hpp"
 #include "fp16.hpp"
 #include "instr_helpers.hpp"
+#include "internal_common.hpp"
 #include "rvfd_util.hpp"
 #include <cmath>
 #include <limits>
@@ -208,7 +209,7 @@ namespace riscv
 		auto& rs2 = cpu.registers().getfl(fi.R4type.rs2);
 		auto& rs3 = cpu.registers().getfl(fi.R4type.rs3);
 		// RISC-V spec §11.6: FMA must round only once (fused).
-		// std::fma is IEEE 754 fused multiply-add.
+		// rv_fma is IEEE 754 fused multiply-add.
 		if (fi.R4type.funct2 == 0x0) { // float32
 			// RV64 NaN-boxing: an operand whose upper 32 bits are not all
 			// ones is read as the canonical quiet NaN, not as its low word.
@@ -222,12 +223,12 @@ namespace riscv
 			}
 			// rd may also be a source: read the sources before writing it
 			const float a = rs1.f32[0], b = rs2.f32[0], c = rs3.f32[0];
-			dst.set_float(std::fma(a, b, c));
+			dst.set_float(rv_fma(a, b, c));
 			fsflags(cpu, (double)a * (double)b + (double)c, dst.f32[0]);
 		} else if (fi.R4type.funct2 == 0x1) { // float64
 			// rd may also be a source: read the sources before writing it
 			const double a = rs1.f64, b = rs2.f64, c = rs3.f64;
-			dst.f64 = std::fma(a, b, c);
+			dst.f64 = rv_fma(a, b, c);
 			fsflags(cpu, (long double)a * (long double)b + (long double)c, dst.f64);
 		} else {
 			cpu.trigger_exception(ILLEGAL_OPERATION);
@@ -261,12 +262,12 @@ namespace riscv
 			}
 			// rd may also be a source: read the sources before writing it
 			const float a = rs1.f32[0], b = rs2.f32[0], c = rs3.f32[0];
-			dst.set_float(std::fma(a, b, -c));
+			dst.set_float(rv_fma(a, b, -c));
 			fsflags(cpu, (double)a * (double)b - (double)c, dst.f32[0]);
 		} else if (fi.R4type.funct2 == 0x1) { // float64
 			// rd may also be a source: read the sources before writing it
 			const double a = rs1.f64, b = rs2.f64, c = rs3.f64;
-			dst.f64 = std::fma(a, b, -c);
+			dst.f64 = rv_fma(a, b, -c);
 			fsflags(cpu, (long double)a * (long double)b - (long double)c, dst.f64);
 		} else {
 			cpu.trigger_exception(ILLEGAL_OPERATION);
@@ -300,12 +301,12 @@ namespace riscv
 			}
 			// rd may also be a source: read the sources before writing it
 			const float a = rs1.f32[0], b = rs2.f32[0], c = rs3.f32[0];
-			dst.set_float(-std::fma(a, b, c));
+			dst.set_float(-rv_fma(a, b, c));
 			fsflags(cpu, (double)-a * (double)b - (double)c, dst.f32[0]);
 		} else if (fi.R4type.funct2 == 0x1) { // float64
 			// rd may also be a source: read the sources before writing it
 			const double a = rs1.f64, b = rs2.f64, c = rs3.f64;
-			dst.f64 = -std::fma(a, b, c);
+			dst.f64 = -rv_fma(a, b, c);
 			fsflags(cpu, (long double)-a * (long double)b - (long double)c, dst.f64);
 		} else {
 			cpu.trigger_exception(ILLEGAL_OPERATION);
@@ -339,12 +340,12 @@ namespace riscv
 			}
 			// rd may also be a source: read the sources before writing it
 			const float a = rs1.f32[0], b = rs2.f32[0], c = rs3.f32[0];
-			dst.set_float(std::fma(-a, b, c));
+			dst.set_float(rv_fma(-a, b, c));
 			fsflags(cpu, (double)-a * (double)b + (double)c, dst.f32[0]);
 		} else if (fi.R4type.funct2 == 0x1) { // float64
 			// rd may also be a source: read the sources before writing it
 			const double a = rs1.f64, b = rs2.f64, c = rs3.f64;
-			dst.f64 = std::fma(-a, b, c);
+			dst.f64 = rv_fma(-a, b, c);
 			fsflags(cpu, (long double)-a * (long double)b + (long double)c, dst.f64);
 		} else {
 			cpu.trigger_exception(ILLEGAL_OPERATION);

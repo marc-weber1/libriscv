@@ -731,6 +731,69 @@ TEST_CASE("RV64 MULH/MULHSU signed high-half products", "[Micro]")
 	}
 }
 
+TEST_CASE("FMA rounds once without a fused host instruction", "[Micro]")
+{
+#if defined(__arm__) && !defined(__ARM_FEATURE_FMA)
+	if constexpr (!fcsr_emulation) {
+		SKIP("The C library's fma is used without RISCV_FCSR");
+	}
+#endif
+	// FMADD.fmt FA0, FA0, FA1, FA2, through both the bytecodes and the handlers
+	const auto fmadd = [] (uint32_t fmt, uint64_t a, uint64_t b, uint64_t c) -> uint64_t {
+		const std::array<uint32_t, 2> program {
+			12u << 27 | fmt << 25 | 11u << 20 | 10u << 15 | 10u << 7 | 0x43,
+			0x10500073, // WFI
+		};
+		constexpr uint32_t V = 0x2000;
+		Machine<RISCV64> machine { empty };
+		machine.cpu.init_execute_area(program.data(), V, sizeof(program));
+		uint64_t results[2];
+		for (const bool step : { false, true }) {
+			machine.cpu.registers().getfl(10).load_u64(a);
+			machine.cpu.registers().getfl(11).load_u64(b);
+			machine.cpu.registers().getfl(12).load_u64(c);
+			machine.cpu.jump(V);
+			if (step)
+				machine.cpu.step_one();
+			else
+				machine.simulate<false>(MAX_CYCLES);
+			results[step] = machine.cpu.registers().getfl(10).i64;
+		}
+		REQUIRE(results[0] == results[1]);
+		return results[0];
+	};
+	const auto fma_s = [&] (uint32_t a, uint32_t b, uint32_t c) {
+		static constexpr uint64_t BOX = 0xFFFFFFFF00000000;
+		return uint32_t(fmadd(0, BOX | a, BOX | b, BOX | c));
+	};
+	const auto fma_d = [&] (double a, double b, double c) {
+		uint64_t bits[3];
+		std::memcpy(&bits[0], &a, 8);
+		std::memcpy(&bits[1], &b, 8);
+		std::memcpy(&bits[2], &c, 8);
+		const uint64_t result = fmadd(1, bits[0], bits[1], bits[2]);
+		double d;
+		std::memcpy(&d, &result, 8);
+		return d;
+	};
+
+	// The product is halfway between two floats, and c is just enough to round down
+	REQUIRE(fma_s(0x50569A5E, 0x5DC00000, 0xC1000079) == 0x6EA0F3C6);
+	// The rounding error of the product is all that remains
+	REQUIRE(fma_d(1.0 + 0x1p-52, 1.0 + 0x1p-52, -1.0) == 0x1p-51 + 0x1p-104);
+	REQUIRE(fma_d(1.0 + 0x1p-52, 1.0 - 0x1p-52, -1.0) == -0x1p-104);
+	// A negative result that underflows to zero is -0
+	REQUIRE(fmadd(1, 0x400000280B530EB0, 0x0001DA6806CF116F, 0x8003B4D95445D151) == 1ull << 63);
+	REQUIRE(fmadd(1, 0x8170000000000000, 0x0170000000000000, 0) == 1ull << 63);
+	REQUIRE(fma_s(0x8D800000, 0x0D800000, 0) == 1u << 31);
+	// The product exceeds the range of double, but the sum does not
+	REQUIRE(fma_d(0x1p1023, 2.0, -0x1p1023) == 0x1p1023);
+	// Subnormal results, exact and halfway
+	REQUIRE(fma_d(0x1p-1000, 0x1p-74, 0x1p-1073) == 0x1.8p-1073);
+	REQUIRE(fma_d(0x1p-1000, 0x1p-75, 0x1p-1074) == 0x1p-1073);
+	REQUIRE(fma_s(0x0D800000, 0x26800000, 1) == 2);
+}
+
 TEST_CASE("RV64 rotates and SLTIU immediates", "[Micro]")
 {
 	// ROLW/RORW/RORIW operate on the low 32 bits and sign-extend the result,

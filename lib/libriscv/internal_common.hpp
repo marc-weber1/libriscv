@@ -3,6 +3,7 @@
 #include <cmath> // std::fma for spec-compliant FMA (rv32f_fmadd)
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 #ifdef _MSC_VER
 #include <intrin.h> // __umulh
 #endif
@@ -118,6 +119,150 @@ namespace riscv
 		return mulhu64(a, b) - (int64_t(a) < 0 ? b : 0);
 	}
 #endif
+
+	// Fused multiply-add. std::fma is exact where it is an instruction, but not
+	// in every C library: Android's 32-bit ARM version is sometimes one bit off,
+	// and loses the sign of a result that underflows to zero, while newlib rounds
+	// twice. So, 32-bit ARM without the instruction does not use the C library.
+	// Only with FCSR emulation, like the other costs of exact results.
+#if defined(RISCV_FCSR) && defined(__arm__) && !defined(__ARM_FEATURE_FMA)
+#define RISCV_SOFT_FMA
+#endif
+
+	// Rounds to nearest, ties to even, using only integers for finite operands.
+	inline double soft_fma(double x, double y, double z) noexcept
+	{
+		// An infinite or NaN z absorbs any finite product, even one that overflows
+		if (!std::isfinite(x) || !std::isfinite(y)) return x * y + z;
+		if (!std::isfinite(z)) return z;
+		// These round at most once. x * y + 0 would lose the sign of an underflow.
+		if (x == 0.0 || y == 0.0) return x * y + z;
+		if (z == 0.0) return x * y;
+
+		struct Unpacked { uint64_t mantissa; int exponent; bool negative; };
+		const auto unpack = [] (double value) -> Unpacked {
+			uint64_t bits;
+			__builtin_memcpy(&bits, &value, sizeof(bits));
+			uint64_t mantissa = bits & 0xFFFFFFFFFFFFFull;
+			int exponent = int(bits >> 52) & 0x7FF;
+			if (exponent != 0) {
+				mantissa |= 1ull << 52;
+			} else { // Subnormal: move the leading one to bit 52
+				const int shift = __builtin_clzll(mantissa) - 11;
+				mantissa <<= shift;
+				exponent = 1 - shift;
+			}
+			return { mantissa, exponent - 1075, (bits >> 63) != 0 };
+		};
+		const Unpacked a = unpack(x), b = unpack(y), c = unpack(z);
+
+		// 128-bit magnitudes with the leading one in bit 124 or 125
+		struct Wide { uint64_t hi, lo; };
+		const uint64_t product_lo = a.mantissa * b.mantissa;
+		Wide big { mulhu64(a.mantissa, b.mantissa) << 20 | product_lo >> 44, product_lo << 20 };
+		Wide small { c.mantissa << 9, 0 };
+		int exponent = a.exponent + b.exponent - 20;
+		int distance = exponent - (c.exponent - 73);
+		bool negative = a.negative != b.negative;
+		const bool subtract = negative != c.negative;
+		if (distance < 0) {
+			std::swap(big, small);
+			exponent -= distance;
+			distance = -distance;
+			negative = c.negative;
+		}
+		// Align, keeping the lost bits as a sticky bit
+		if (distance >= 128) {
+			small = { 0, 1 };
+		} else if (distance >= 64) {
+			const uint64_t lost = small.lo | (distance > 64 ? small.hi << (128 - distance) : 0);
+			small = { 0, small.hi >> (distance - 64) | (lost != 0) };
+		} else if (distance > 0) {
+			const uint64_t lost = small.lo << (64 - distance);
+			small = { small.hi >> distance,
+				small.hi << (64 - distance) | small.lo >> distance | (lost != 0) };
+		}
+		if (subtract) {
+			if (big.hi < small.hi || (big.hi == small.hi && big.lo < small.lo)) {
+				std::swap(big, small);
+				negative = !negative;
+			}
+			big.hi -= small.hi + (big.lo < small.lo);
+			big.lo -= small.lo;
+			if (big.hi == 0 && big.lo == 0) return 0.0;
+		} else {
+			big.lo += small.lo;
+			big.hi += small.hi + (big.lo < small.lo);
+		}
+
+		// Round once, at the last bit of a normal or subnormal result
+		const int length = big.hi ? 128 - __builtin_clzll(big.hi) : 64 - __builtin_clzll(big.lo);
+		int last = exponent + length - 53;
+		if (last < -1074) last = -1074;
+		const int shift = last - exponent;
+		uint64_t mantissa;
+		if (shift <= 0) {
+			mantissa = big.lo << -shift; // Exact, 53 bits or less
+		} else if (shift > 128) {
+			mantissa = 0; // Less than half of the smallest subnormal
+		} else {
+			// Split off the bit below the last one, and whether any follow it
+			const int half = shift - 1;
+			uint64_t kept, rest;
+			if (half >= 64) {
+				kept = big.hi >> (half - 64);
+				rest = big.lo | (half > 64 ? big.hi << (128 - half) : 0);
+			} else if (half > 0) {
+				kept = big.hi << (64 - half) | big.lo >> half;
+				rest = big.lo << (64 - half);
+			} else {
+				kept = big.lo; // 54 bits, so hi is zero
+				rest = 0;
+			}
+			mantissa = kept >> 1;
+			if ((kept & 1) && (rest != 0 || (mantissa & 1)))
+				mantissa++;
+		}
+		uint64_t bits;
+		if (last > 971)
+			bits = 0x7FF0000000000000ull;
+		else // A carry out of the mantissa increments the exponent
+			bits = (uint64_t(last + 1074) << 52) + mantissa;
+		bits |= uint64_t(negative) << 63;
+		double result;
+		__builtin_memcpy(&result, &bits, sizeof(result));
+		return result;
+	}
+	inline float soft_fma(float x, float y, float z) noexcept
+	{
+		// The product is exact. Round the sum to odd, so that narrowing it to
+		// float is the only rounding that matters.
+		const double product = double(x) * double(y);
+		const double addend = z;
+		const double sum = product + addend;
+		if (std::isfinite(sum)) {
+			const double part = sum - product;
+			const double error = (product - (sum - part)) + (addend - part);
+			uint64_t bits;
+			__builtin_memcpy(&bits, &sum, sizeof(bits));
+			if (error != 0.0 && (bits & 1) == 0) {
+				bits += ((error > 0.0) == (sum > 0.0)) ? 1 : -1;
+				double odd;
+				__builtin_memcpy(&odd, &bits, sizeof(odd));
+				return float(odd);
+			}
+		}
+		else if (std::isfinite(product)) return z;
+		return float(sum);
+	}
+	template <typename F>
+	static inline F rv_fma(F x, F y, F z) noexcept {
+#ifdef RISCV_SOFT_FMA
+		return soft_fma(x, y, z);
+#else
+		return std::fma(x, y, z);
+#endif
+	}
 } // riscv
 
 

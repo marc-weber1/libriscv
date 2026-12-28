@@ -699,14 +699,14 @@ void bytecode_body(BcTag<RV32F_BC_FMSUB>, CPU<W>& cpu, DecoderData<W>& decoder, 
 	const auto& rs3 = REGISTERS().getfl(fi.rs3);
 	if (fi.is_double()) {
 		if (fi.negate_product())
-			dst.f64 = std::fma(-rs1.f64, rs2.f64, rs3.f64);
+			dst.f64 = rv_fma(-rs1.f64, rs2.f64, rs3.f64);
 		else
-			dst.f64 = std::fma(rs1.f64, rs2.f64, -rs3.f64);
+			dst.f64 = rv_fma(rs1.f64, rs2.f64, -rs3.f64);
 	} else {
 		if (fi.negate_product())
-			dst.set_float(std::fma(-rs1.f32[0], rs2.f32[0], rs3.f32[0]));
+			dst.set_float(rv_fma(-rs1.f32[0], rs2.f32[0], rs3.f32[0]));
 		else
-			dst.set_float(std::fma(rs1.f32[0], rs2.f32[0], -rs3.f32[0]));
+			dst.set_float(rv_fma(rs1.f32[0], rs2.f32[0], -rs3.f32[0]));
 	}
 	NEXT_INSTR();
 }
@@ -966,7 +966,7 @@ void bytecode_body(BcTag<RV32F_BC_FMADD>, CPU<W>& cpu, DecoderData<W>& decoder, 
 		auto& rs2 = REGISTERS().getfl(fi.R4type.rs2); \
 		auto& rs3 = REGISTERS().getfl(fi.R4type.rs3);
 	FMAREGS();
-	// RISC-V spec §11.6: FMA must round only once. std::fma is the
+	// RISC-V spec §11.6: FMA must round only once. rv_fma is the
 	// IEEE 754 fused multiply-add (single rounding). Prior code used
 	// `a * b + c`, which does two roundings — spec violation, visible
 	// as 1-ULP divergences in the fuzz oracle.
@@ -982,9 +982,9 @@ void bytecode_body(BcTag<RV32F_BC_FMADD>, CPU<W>& cpu, DecoderData<W>& decoder, 
 				NEXT_INSTR();
 			}
 		}
-		SET_FLOAT_CANON(dst, std::fma(rs1.f32[0], rs2.f32[0], rs3.f32[0]));
+		SET_FLOAT_CANON(dst, rv_fma(rs1.f32[0], rs2.f32[0], rs3.f32[0]));
 	} else if (fi.R4type.funct2 == 0x1) { // float64
-		SET_DOUBLE_CANON(dst, std::fma(rs1.f64, rs2.f64, rs3.f64));
+		SET_DOUBLE_CANON(dst, rv_fma(rs1.f64, rs2.f64, rs3.f64));
 	}
 	NEXT_INSTR();
 }
