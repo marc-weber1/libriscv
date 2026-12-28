@@ -68,7 +68,8 @@ namespace riscv
 	}
 
 	// Upper 64 bits of a 64x64 multiply (MULH/MULHU/MULHSU and RVV vmulh).
-	// __int128 path is exact; the 32-bit partial-product fallback is unsigned-only.
+	// Without __int128 the signed variants correct the unsigned high half:
+	// a negative operand is 2^64 too large when read as unsigned.
 #if defined(_MSC_VER)
 	static inline uint64_t mulhu64(uint64_t a, uint64_t b) noexcept {
 		return __umulh(a, b);
@@ -111,10 +112,10 @@ namespace riscv
 		return hi;
 	}
 	static inline uint64_t mulhi64(uint64_t a, uint64_t b) noexcept {
-		return mulhu64(a, b);
+		return mulhu64(a, b) - (int64_t(a) < 0 ? b : 0) - (int64_t(b) < 0 ? a : 0);
 	}
 	static inline uint64_t mulhsu64(uint64_t a, uint64_t b) noexcept {
-		return mulhu64(a, b);
+		return mulhu64(a, b) - (int64_t(a) < 0 ? b : 0);
 	}
 #endif
 } // riscv
