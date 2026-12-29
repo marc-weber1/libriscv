@@ -14,9 +14,9 @@ T Memory<W>::read(address_t address)
 	if constexpr (encompassing_Nbit_arena)
 	{
 		if constexpr (encompassing_Nbit_arena == 32)
-			return *(T *)&((const char*)m_arena.data)[uint32_t(address)];
+			return unaligned_load<T>(&((const char*)m_arena.data)[uint32_t(address)]);
 		else // It's a power-of-two encompassing arena
-			return *(T *)&((const char*)m_arena.data)[address & encompassing_arena_mask];
+			return unaligned_load<T>(&((const char*)m_arena.data)[address & encompassing_arena_mask]);
 	} else {
 
 	const auto offset = address & memory_align_mask<T>();
@@ -36,7 +36,7 @@ T Memory<W>::read(address_t address)
 				return arena[RISCV_SPECSAFE(address / sizeof(VectorLane))];
 			}
 #endif
-			return *(T *)&((const char*)m_arena.data)[RISCV_SPECSAFE(address)];
+			return unaligned_load<T>(&((const char*)m_arena.data)[RISCV_SPECSAFE(address)]);
 		}
 #ifndef RISCV_VIRTUAL_PAGING
 		protection_fault(address);
@@ -93,9 +93,9 @@ void Memory<W>::write(address_t address, T value)
 	if constexpr (encompassing_Nbit_arena)
 	{
 		if constexpr (encompassing_Nbit_arena == 32)
-			*(T *)&((char*)m_arena.data)[uint32_t(address)] = value;
+			unaligned_store<T>(&((char*)m_arena.data)[uint32_t(address)], value);
 		else // It's a power-of-two encompassing arena
-			*(T *)&((char*)m_arena.data)[address & encompassing_arena_mask] = value;
+			unaligned_store<T>(&((char*)m_arena.data)[address & encompassing_arena_mask], value);
 		return;
 	} else {
 
@@ -115,7 +115,7 @@ void Memory<W>::write(address_t address, T value)
 				arena[RISCV_SPECSAFE(address / sizeof(VectorLane))] = value;
 			} else
 #endif
-				*(T *)&((char*)m_arena.data)[RISCV_SPECSAFE(address)] = value;
+				unaligned_store<T>(&((char*)m_arena.data)[RISCV_SPECSAFE(address)], value);
 			return;
 		}
 	}

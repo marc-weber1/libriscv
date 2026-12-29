@@ -2,10 +2,37 @@
 #include "common.hpp"
 #include "types.hpp"
 #include <cassert>
+#include <cstring>
 #include <memory>
 #include <array>
+#include <type_traits>
 
 namespace riscv {
+
+// Guests may access the flat arena at any alignment, while dereferencing a
+// misaligned host pointer is undefined. It works on most hosts, but on 32-bit
+// ARM the 64-bit and floating-point loads and stores fault. Where the host
+// supports it, the copy compiles to the same single instruction.
+template <typename T>
+static inline T unaligned_load(const void* src) noexcept
+{
+	if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>) {
+		std::remove_cv_t<T> value;
+		std::memcpy(&value, src, sizeof(T));
+		return value;
+	} else {
+		return *(const T *)src;
+	}
+}
+template <typename T>
+static inline void unaligned_store(void* dst, const T& value) noexcept
+{
+	if constexpr (std::is_trivially_copyable_v<T>) {
+		std::memcpy(dst, &value, sizeof(T));
+	} else {
+		*(T *)dst = value;
+	}
+}
 
 struct PageAttributes
 {

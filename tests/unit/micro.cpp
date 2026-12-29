@@ -1079,3 +1079,98 @@ TEST_CASE("Shared execute segments survive a forged CRC32-C", "[Micro]")
 	REQUIRE(run(machine_c, program_a) == 1);
 	REQUIRE(machine_a.memory.exec_segment_for(V) == machine_c.memory.exec_segment_for(V));
 }
+
+TEST_CASE("Misaligned guest loads and stores", "[Micro]")
+{
+	// Loads and stores of every width, with the address in A0 and the value in
+	// A1 or FA1. Each is followed by WFI, which stops the machine.
+	struct Access { uint32_t instruction; unsigned size; bool store, fp; };
+	static constexpr uint32_t LOAD = 10 << 15 | 11 << 7, STORE = 11 << 20 | 10 << 15;
+	static const std::array<Access, 10> accesses {{
+		{ LOAD  | 1 << 12 | 0x03, 2, false, false }, // LH
+		{ LOAD  | 2 << 12 | 0x03, 4, false, false }, // LW
+		{ LOAD  | 3 << 12 | 0x03, 8, false, false }, // LD
+		{ LOAD  | 2 << 12 | 0x07, 4, false, true  }, // FLW
+		{ LOAD  | 3 << 12 | 0x07, 8, false, true  }, // FLD
+		{ STORE | 1 << 12 | 0x23, 2, true,  false }, // SH
+		{ STORE | 2 << 12 | 0x23, 4, true,  false }, // SW
+		{ STORE | 3 << 12 | 0x23, 8, true,  false }, // SD
+		{ STORE | 2 << 12 | 0x27, 4, true,  true  }, // FSW
+		{ STORE | 3 << 12 | 0x27, 8, true,  true  }, // FSD
+	}};
+	// Only a loaded program uses the flat arena. Pages round the address down
+	// instead, see RISCV_FORCE_ALIGN_MEMORY.
+	using Ehdr = Elf<RISCV64>::Header;
+	using Phdr = Elf<RISCV64>::ProgramHeader;
+	static constexpr uint64_t BASE = 0x10000, CODE = BASE + sizeof(Ehdr) + sizeof(Phdr);
+	std::vector<uint32_t> code;
+	for (const auto& access : accesses) {
+		code.push_back(access.instruction);
+		code.push_back(0x10500073); // WFI
+	}
+	const size_t code_end = CODE - BASE + code.size() * 4;
+	// The loader requires a section header, but it may be empty
+	std::vector<uint8_t> elf(code_end + sizeof(Elf<RISCV64>::SectionHeader));
+	Ehdr ehdr {};
+	std::memcpy(ehdr.e_ident, "\x7F" "ELF\x02\x01\x01", 7);
+	ehdr.e_type = 2;      // ET_EXEC
+	ehdr.e_machine = 243; // EM_RISCV
+	ehdr.e_version = 1;
+	ehdr.e_entry = CODE;
+	ehdr.e_phoff = sizeof(Ehdr);
+	ehdr.e_ehsize = sizeof(Ehdr);
+	ehdr.e_phentsize = sizeof(Phdr);
+	ehdr.e_phnum = 1;
+	ehdr.e_shoff = code_end;
+	ehdr.e_shentsize = sizeof(Elf<RISCV64>::SectionHeader);
+	ehdr.e_shnum = 1;
+	Phdr phdr {};
+	phdr.p_type = 1;  // PT_LOAD
+	phdr.p_flags = 5; // Readable and executable
+	phdr.p_vaddr = phdr.p_paddr = BASE;
+	phdr.p_filesz = phdr.p_memsz = code_end;
+	phdr.p_align = 0x1000;
+	std::memcpy(elf.data(), &ehdr, sizeof(ehdr));
+	std::memcpy(elf.data() + sizeof(ehdr), &phdr, sizeof(phdr));
+	std::memcpy(elf.data() + (CODE - BASE), code.data(), code.size() * 4);
+
+	static constexpr uint64_t DATA = 0x40000, VALUE = 0x8899AABBCCDDEEFFull;
+	Machine<RISCV64> machine { elf, { .memory_max = 4ull << 20 } };
+	for (size_t i = 0; i < accesses.size(); i++)
+	for (uint64_t offset = 0; offset < 8; offset++)
+	for (const bool step : { false, true })
+	{
+		const auto& access = accesses[i];
+		const uint64_t address = DATA + offset;
+		INFO("access " << i << " offset " << offset << " step " << step);
+		for (unsigned b = 0; b < 24; b++)
+			machine.memory.template write<uint8_t>(DATA + b, 0x91 + b);
+		machine.cpu.reg(REG_ARG0) = address;
+		machine.cpu.reg(REG_ARG1) = VALUE;
+		machine.cpu.registers().getfl(11).load_u64(VALUE);
+		machine.cpu.jump(CODE + i * 8);
+		if (step)
+			machine.cpu.step_one();
+		else
+			machine.simulate<false>(MAX_CYCLES);
+
+		// Bytes are always aligned
+		const uint64_t mask = ~uint64_t(0) >> (64 - access.size * 8);
+		uint64_t memory = 0;
+		for (unsigned b = 0; b < access.size; b++)
+			memory |= uint64_t(machine.memory.template read<uint8_t>(address + b)) << (b * 8);
+		const uint64_t result = access.fp
+			? uint64_t(machine.cpu.registers().getfl(11).i64) : machine.cpu.reg(REG_ARG1);
+		REQUIRE(memory == (result & mask));
+		if (access.store) {
+			REQUIRE(memory == (VALUE & mask));
+		} else {
+			REQUIRE((memory & 0xFF) == 0x91 + offset);
+		}
+		// The bytes around it are untouched
+		REQUIRE(machine.memory.template read<uint8_t>(address + access.size) == 0x91 + offset + access.size);
+		if (offset > 0) {
+			REQUIRE(machine.memory.template read<uint8_t>(address - 1) == 0x90 + offset);
+		}
+	}
+}
