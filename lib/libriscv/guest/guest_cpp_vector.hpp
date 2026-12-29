@@ -19,12 +19,12 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 
 	constexpr GuestStdVector() noexcept : ptr_begin(0), ptr_end(0), ptr_capacity(0) {}
 
-	GuestStdVector(machine_t& machine, std::size_t elements)
+	GuestStdVector(machine_t& machine, guest_size_t elements)
 		: ptr_begin(0), ptr_end(0), ptr_capacity(0)
 	{
 		auto [array, self] = this->alloc(machine, elements);
 		(void)self;
-		for (std::size_t i = 0; i < elements; i++) {
+		for (guest_size_t i = 0; i < elements; i++) {
 			new (&array[i]) T();
 			this->relocate_element(machine, array, i);
 		}
@@ -42,7 +42,7 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		// Specialization for std::vector<std::string>
 		auto [array, self] = this->alloc(machine, vec.size());
 		(void)self;
-		for (std::size_t i = 0; i < vec.size(); i++) {
+		for (guest_size_t i = 0; i < vec.size(); i++) {
 			T* str = new (&array[i]) T(machine, vec[i]);
 			str->move(this->ptr_begin + i * sizeof(T));
 		}
@@ -76,23 +76,23 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 
 	gaddr_t data() const noexcept { return ptr_begin; }
 
-	std::size_t size() const noexcept {
+	guest_size_t size() const noexcept {
 		return size_bytes() / sizeof(T);
 	}
 	bool empty() const noexcept {
 		return size() == 0;
 	}
 
-	std::size_t capacity() const noexcept {
+	guest_size_t capacity() const noexcept {
 		return capacity_bytes() / sizeof(T);
 	}
 
-	T& at(machine_t& machine, std::size_t index, std::size_t max_bytes = 16UL << 20) {
+	T& at(machine_t& machine, guest_size_t index, std::size_t max_bytes = 16UL << 20) {
 		if (index >= size())
 			throw std::out_of_range("Guest std::vector index out of range");
 		return as_array(machine, max_bytes)[index];
 	}
-	const T& at(machine_t& machine, std::size_t index, std::size_t max_bytes = 16UL << 20) const {
+	const T& at(machine_t& machine, guest_size_t index, std::size_t max_bytes = 16UL << 20) const {
 		if (index >= size())
 			throw std::out_of_range("Guest std::vector index out of range");
 		return as_array(machine, max_bytes)[index];
@@ -133,17 +133,17 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		this->ptr_end -= sizeof(T);
 	}
 
-	void append(machine_t& machine, const T* values, std::size_t count) {
+	void append(machine_t& machine, const T* values, guest_size_t count) {
 		// Cache the size because element writes can overwrite the vector header.
-		const std::size_t old_size = size();
-		const std::size_t new_size = old_size + count;
+		const guest_size_t old_size = size();
+		const guest_size_t new_size = old_size + count;
 		// Reject overflow before using the new size to allocate the buffer.
 		if (new_size < old_size)
 			throw std::runtime_error("Appending elements would overflow the guest std::vector size");
 		if (new_size > capacity())
 			this->reserve(machine, new_size);
 		T* array = machine.memory.template memarray<T>(this->data(), new_size);
-		for (std::size_t i = old_size; i < new_size; i++) {
+		for (guest_size_t i = old_size; i < new_size; i++) {
 			new (&array[i]) T(values[i - old_size]);
 			this->relocate_element(machine, array, i);
 		}
@@ -151,12 +151,12 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 	}
 
 	void clear(machine_t& machine) {
-		for (std::size_t i = 0; i < size(); i++)
+		for (guest_size_t i = 0; i < size(); i++)
 			this->free_element(machine, i);
 		this->ptr_end = this->ptr_begin;
 	}
 
-	gaddr_t address_at(std::size_t index) const {
+	gaddr_t address_at(guest_size_t index) const {
 		if (index >= size())
 			throw std::out_of_range("Guest std::vector index out of range");
 		return ptr_begin + index * sizeof(T);
@@ -190,7 +190,7 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		if (size_bytes() > capacity_bytes())
 			throw std::runtime_error("Guest std::vector has size > capacity");
 		// Copy the vector from guest memory
-		const size_t elements = size();
+		const guest_size_t elements = size();
 		const T *array = machine.memory.template memarray<T>(data(), elements);
 		return std::vector<T>(&array[0], &array[elements]);
 	}
@@ -201,10 +201,10 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 	std::vector<std::string> to_string_vector(const machine_t& machine) const {
 		if constexpr (std::is_same_v<T, GuestStdString<W>>) {
 			std::vector<std::string> vec;
-			const size_t elements = size();
+			const guest_size_t elements = size();
 			const T *array = machine.memory.template memarray<T>(data(), elements);
 			vec.reserve(elements);
-			for (std::size_t i = 0; i < elements; i++)
+			for (guest_size_t i = 0; i < elements; i++)
 				vec.push_back(array[i].to_string(machine));
 			return vec;
 		} else {
@@ -222,7 +222,7 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		// Specialization for std::vector<std::string>
 		auto [array, self] = this->alloc(machine, vec.size());
 		(void)self;
-		for (std::size_t i = 0; i < vec.size(); i++) {
+		for (guest_size_t i = 0; i < vec.size(); i++) {
 			T* str = new (&array[i]) T(machine, vec[i]);
 			str->move(this->ptr_begin + i * sizeof(T));
 		}
@@ -235,17 +235,17 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		auto [array, self] = alloc(machine, vec.size());
 		(void)self;
 		std::copy(vec.begin(), vec.end(), array);
-		for (std::size_t i = 0; i < vec.size(); i++)
+		for (guest_size_t i = 0; i < vec.size(); i++)
 			this->relocate_element(machine, array, i);
 		this->ptr_end = this->ptr_begin + vec.size() * sizeof(T);
 	}
 
-	void assign(machine_t& machine, const T* values, std::size_t count)
+	void assign(machine_t& machine, const T* values, guest_size_t count)
 	{
 		auto [array, self] = alloc(machine, count);
 		(void)self;
 		std::copy(values, values + count, array);
-		for (std::size_t i = 0; i < count; i++)
+		for (guest_size_t i = 0; i < count; i++)
 			this->relocate_element(machine, array, i);
 		this->ptr_end = this->ptr_begin + count * sizeof(T);
 	}
@@ -254,7 +254,7 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 	/// by assuming ownership of the array memory (which must have been
 	/// allocated with guest_alloc and *must* be properly initialized
 	/// with the given values).
-	void assume_ownership(machine_t& machine, gaddr_t array, std::size_t count)
+	void assume_ownership(machine_t& machine, gaddr_t array, guest_size_t count)
 	{
 		this->free(machine);
 		this->ptr_begin = array;
@@ -262,17 +262,17 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		this->ptr_capacity = this->ptr_end;
 	}
 
-	void resize(machine_t& machine, std::size_t new_size)
+	void resize(machine_t& machine, guest_size_t new_size)
 	{
 		if (new_size < size()) {
-			for (std::size_t i = new_size; i < size(); i++)
+			for (guest_size_t i = new_size; i < size(); i++)
 				this->free_element(machine, i);
 			this->ptr_end = this->ptr_begin + new_size * sizeof(T);
 		} else if (new_size > size()) {
 			if (new_size > capacity())
 				this->reserve(machine, new_size);
 			T* array = machine.memory.template memarray<T>(this->data(), new_size);
-			for (std::size_t i = size(); i < new_size; i++) {
+			for (guest_size_t i = size(); i < new_size; i++) {
 				new (&array[i]) T();
 				this->relocate_element(machine, array, i);
 			}
@@ -280,7 +280,7 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		}
 	}
 
-	void reserve(machine_t& machine, std::size_t elements)
+	void reserve(machine_t& machine, guest_size_t elements)
 	{
 		if (elements <= capacity())
 			return;
@@ -304,14 +304,14 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		// small-string optimization, std::unordered_map bucket pointers)
 		if constexpr (element_is_self_referencing) {
 			T* array = machine.memory.template memarray<T>(this->data(), size());
-			for (std::size_t i = 0; i < size(); i++)
+			for (guest_size_t i = 0; i < size(); i++)
 				this->relocate_element(machine, array, i);
 		}
 	}
 
 	void free(machine_t& machine) {
 		if (this->ptr_begin != 0) {
-			for (std::size_t i = 0; i < size(); i++)
+			for (guest_size_t i = 0; i < size(); i++)
 				this->free_element(machine, i);
 			machine.arena().free(this->data());
 			this->ptr_begin = 0;
@@ -320,8 +320,8 @@ struct alignas(guest_word_align<W>) GuestStdVector {
 		}
 	}
 
-	std::size_t size_bytes() const noexcept { return ptr_end - ptr_begin; }
-	std::size_t capacity_bytes() const noexcept { return ptr_capacity - ptr_begin; }
+	guest_size_t size_bytes() const noexcept { return ptr_end - ptr_begin; }
+	guest_size_t capacity_bytes() const noexcept { return ptr_capacity - ptr_begin; }
 
 private:
 	void increase_capacity(machine_t& machine) {
@@ -330,17 +330,17 @@ private:
 
 	/// @brief Reserve space and return the array and insertion index.
 	/// Save the index before the new element can overwrite the vector header.
-	std::tuple<T *, std::size_t> prepare_push(machine_t& machine) {
+	std::tuple<T *, guest_size_t> prepare_push(machine_t& machine) {
 		if (size_bytes() >= capacity_bytes())
 			this->increase_capacity(machine);
-		const std::size_t index = size();
+		const guest_size_t index = size();
 		// Reject an element count that would wrap to zero.
 		if (index + 1 < index)
 			throw std::runtime_error("Adding an element would overflow the guest std::vector size");
 		return { machine.memory.template memarray<T>(this->data(), index + 1), index };
 	}
 
-	std::tuple<T *, gaddr_t> alloc(machine_t& machine, std::size_t elements) {
+	std::tuple<T *, gaddr_t> alloc(machine_t& machine, guest_size_t elements) {
 		this->free(machine);
 
 		this->ptr_begin = machine.arena().malloc(elements * sizeof(T));
@@ -355,12 +355,12 @@ private:
 		is_self_referencing_guest_object<W, T>::value;
 
 	/// @brief Tell an element that it now lives at its current address
-	void relocate_element(machine_t& machine, T* array, std::size_t index) {
+	void relocate_element(machine_t& machine, T* array, guest_size_t index) {
 		relocate_guest_object<W>(machine, array[index],
 			this->ptr_begin + index * sizeof(T));
 	}
 
-	void free_element(machine_t& machine, std::size_t index) {
+	void free_element(machine_t& machine, guest_size_t index) {
 		free_guest_object<W>(machine, this->at(machine, index));
 	}
 };

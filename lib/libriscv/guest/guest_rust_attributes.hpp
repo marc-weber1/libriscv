@@ -96,23 +96,23 @@ struct GuestRustAttributes {
 	GuestRustAttributes(const GuestRustAttributes& other) = default;
 	GuestRustAttributes& operator=(const GuestRustAttributes& other) = default;
 
-	std::size_t size() const noexcept { return this->entries.size(); }
+	guest_size_t size() const noexcept { return this->entries.size(); }
 	bool empty() const noexcept { return this->entries.empty(); }
-	std::size_t capacity() const noexcept { return this->entries.capacity(); }
+	guest_size_t capacity() const noexcept { return this->entries.capacity(); }
 
 	/// @brief Make room for count entries in one allocation
-	void reserve(machine_t& machine, std::size_t count) {
+	void reserve(machine_t& machine, guest_size_t count) {
 		this->entries.reserve(machine, count);
 	}
 
 	/// @brief The value of the given key, or null when it is not there.
 	Value* find(const machine_t& machine, std::string_view key) const
 	{
-		const std::size_t count = this->entries.size();
+		const guest_size_t count = this->entries.size();
 		if (count == 0)
 			return nullptr;
 		entry_type* array = this->entry_array(machine);
-		const std::size_t i = this->lower_bound(machine, array, count, key);
+		const guest_size_t i = this->lower_bound(machine, array, count, key);
 		if (i < count && this->key_of(machine, array[i]) == key)
 			return &array[i].value;
 		return nullptr;
@@ -155,11 +155,11 @@ struct GuestRustAttributes {
 	/// @return True when it was there.
 	bool erase(machine_t& machine, std::string_view key)
 	{
-		const std::size_t count = this->entries.size();
+		const guest_size_t count = this->entries.size();
 		if (count == 0)
 			return false;
 		entry_type* array = this->entry_array(machine);
-		const std::size_t i = this->lower_bound(machine, array, count, key);
+		const guest_size_t i = this->lower_bound(machine, array, count, key);
 		if (i >= count || this->key_of(machine, array[i]) != key)
 			return false;
 
@@ -179,11 +179,11 @@ struct GuestRustAttributes {
 	template <typename F>
 	void for_each(const machine_t& machine, F&& callback) const
 	{
-		const std::size_t count = this->entries.size();
+		const guest_size_t count = this->entries.size();
 		if (count == 0)
 			return;
 		entry_type* array = this->entry_array(machine);
-		for (std::size_t i = 0; i < count; i++)
+		for (guest_size_t i = 0; i < count; i++)
 			callback(this->key_of(machine, array[i]), array[i].value);
 	}
 
@@ -245,11 +245,11 @@ struct GuestRustAttributes {
 	/// what both the host and the guest-side type maintain.
 	bool is_sorted(const machine_t& machine) const
 	{
-		const std::size_t count = this->entries.size();
+		const guest_size_t count = this->entries.size();
 		if (count < 2)
 			return true;
 		entry_type* array = this->entry_array(machine);
-		for (std::size_t i = 1; i < count; i++) {
+		for (guest_size_t i = 1; i < count; i++) {
 			if (this->key_of(machine, array[i - 1]) >= this->key_of(machine, array[i]))
 				return false;
 		}
@@ -263,7 +263,7 @@ private:
 	/// itself, so moving the bytes is the whole operation. The cast says so to
 	/// the compiler, which otherwise warns that the host mirror is not trivially
 	/// copyable (it has a move constructor, for the host's benefit).
-	static void move_entries(entry_type* dst, const entry_type* src, std::size_t count) {
+	static void move_entries(entry_type* dst, const entry_type* src, guest_size_t count) {
 		std::memmove(static_cast<void*>(dst), static_cast<const void*>(src),
 			count * sizeof(entry_type));
 	}
@@ -277,12 +277,12 @@ private:
 	}
 
 	/// @brief The index of the first entry whose key is not less than key.
-	std::size_t lower_bound(const machine_t& machine, entry_type* array,
-		std::size_t count, std::string_view key) const
+	guest_size_t lower_bound(const machine_t& machine, entry_type* array,
+		guest_size_t count, std::string_view key) const
 	{
-		std::size_t lo = 0, hi = count;
+		guest_size_t lo = 0, hi = count;
 		while (lo < hi) {
-			const std::size_t mid = lo + (hi - lo) / 2;
+			const guest_size_t mid = lo + (hi - lo) / 2;
 			if (this->key_of(machine, array[mid]) < key)
 				lo = mid + 1;
 			else
@@ -295,8 +295,8 @@ private:
 	/// entry in sorted position when it is not there yet.
 	Value& entry_for(machine_t& machine, std::string_view key)
 	{
-		const std::size_t count = this->entries.size();
-		std::size_t i = count;
+		const guest_size_t count = this->entries.size();
+		guest_size_t i = count;
 		if (count != 0) {
 			entry_type* array = this->entry_array(machine);
 			i = this->lower_bound(machine, array, count, key);

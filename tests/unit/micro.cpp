@@ -3,6 +3,7 @@
 
 #include <libriscv/machine.hpp>
 #include <libriscv/debug.hpp>
+#include <libriscv/guest_datatypes.hpp>
 #include <libriscv/util/crc32.hpp>
 extern std::vector<uint8_t> build_and_load(const std::string& code,
 	const std::string& args = "-O2 -static", bool cpp = false);
@@ -1208,4 +1209,53 @@ TEST_CASE("Guest sizes above 4GB are not truncated", "[Micro]")
 	// A segment that is larger than the file
 	REQUIRE_THROWS_AS((Machine<RISCV64> { tiny_elf(code, FOUR_GB), { .memory_max = 4ull << 20 } }),
 		MachineException);
+}
+
+TEST_CASE("Guest containers keep 64-bit sizes", "[Micro]")
+{
+	// The guest decides what is in these, and a 32-bit host used to see the
+	// low half of the sizes: 16 elements instead of 2^32 + 16
+	static constexpr uint64_t HUGE_SIZE = (1ull << 32) + 16, ADDR = 0x40000;
+	Machine<RISCV64> machine { empty, { .memory_max = 4ull << 20 } };
+	machine.setup_native_heap(500, 0x100000, 1ull << 20);
+
+	GuestStdVector<RISCV64, uint32_t> vec;
+	vec.ptr_begin = ADDR;
+	vec.ptr_end = vec.ptr_capacity = ADDR + HUGE_SIZE * sizeof(uint32_t);
+	REQUIRE(vec.size() == HUGE_SIZE);
+	REQUIRE(vec.capacity() == HUGE_SIZE);
+	REQUIRE(vec.size_bytes() == HUGE_SIZE * sizeof(uint32_t));
+	REQUIRE(vec.address_at(HUGE_SIZE - 1) == vec.ptr_end - sizeof(uint32_t));
+	REQUIRE_THROWS(vec.address_at(HUGE_SIZE));
+	REQUIRE_THROWS(vec.as_array(machine));
+	REQUIRE_THROWS(vec.at(machine, 0));
+	REQUIRE_THROWS(vec.to_vector(machine));
+	REQUIRE_THROWS(vec.push_back(machine, 1u));
+	// A size that is a multiple of 4GB is not empty
+	vec.ptr_end = vec.ptr_capacity = ADDR + (1ull << 32);
+	REQUIRE(!vec.empty());
+	REQUIRE_THROWS(vec.to_vector(machine));
+
+	GuestRustVec<RISCV64, uint64_t> rvec;
+	rvec.ptr = ADDR;
+	rvec.len = rvec.cap = HUGE_SIZE;
+	REQUIRE(rvec.size() == HUGE_SIZE);
+	REQUIRE(rvec.capacity() == HUGE_SIZE);
+	REQUIRE_THROWS(rvec.as_array(machine));
+	// Doubling the capacity is 2^33 bytes, which does not wrap to nothing
+	rvec.len = 0;
+	rvec.cap = 1ull << 29;
+	const auto free_before = machine.arena().bytes_free();
+	REQUIRE_THROWS_AS(rvec.reserve(machine, rvec.cap + 1), std::bad_alloc);
+	REQUIRE(machine.arena().bytes_free() == free_before);
+
+	GuestRustString<RISCV64> rstr;
+	rstr.len = rstr.cap = HUGE_SIZE;
+	REQUIRE(rstr.size() == HUGE_SIZE);
+	REQUIRE_THROWS(rstr.append(machine, "x"));
+
+	GuestStdUnorderedMap<RISCV64, uint64_t, uint64_t> map;
+	map.element_cnt = map.bucket_cnt = HUGE_SIZE;
+	REQUIRE(map.size() == HUGE_SIZE);
+	REQUIRE(map.bucket_count() == HUGE_SIZE);
 }

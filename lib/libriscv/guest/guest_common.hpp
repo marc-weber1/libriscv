@@ -1,6 +1,7 @@
 #pragma once
 #include "../native_heap.hpp" // arena()
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <new>
 #include <stdexcept>
@@ -20,6 +21,12 @@
 // ScopedArenaObject of it - then works without any further changes.
 
 namespace riscv {
+
+/// @brief The size of something in guest memory. A 64-bit guest can write any
+/// 64-bit size into its containers, which a 32-bit host must not truncate:
+/// limits are compared against it, and allocations are computed from it.
+using guest_size_t = std::conditional_t<(sizeof(std::size_t) < sizeof(uint64_t)),
+	uint64_t, std::size_t>;
 
 /// @brief The alignment that the *guest* gives a type, which is not always the
 /// one the host gives it: a RISC-V guest aligns every scalar to its own size,

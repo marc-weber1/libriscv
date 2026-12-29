@@ -1423,7 +1423,7 @@ TEST_CASE("Scoped arena objects handle corrupted guest containers", "[Native]")
 		const auto end = vec->ptr_end;
 		const std::vector<uint8_t> more(32, 2);
 		machine.vmcall("corrupt_vector_end", vec);
-		REQUIRE(vec->size() == size_t(0) - 16);
+		REQUIRE(vec->size() == guest_size_t(0) - 16);
 		REQUIRE_THROWS_WITH(vec->append(machine, more.data(), more.size()),
 			Catch::Matchers::ContainsSubstring("would overflow the guest std::vector size"));
 		// Leave room for the first append. The second requires a larger buffer.

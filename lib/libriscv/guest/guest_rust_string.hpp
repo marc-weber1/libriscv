@@ -27,7 +27,7 @@ struct alignas(guest_word_align<W>) GuestRustStr {
 		: ptr(ptr), len(len) {}
 
 	bool empty() const noexcept { return this->len == 0; }
-	std::size_t size() const noexcept { return this->len; }
+	guest_size_t size() const noexcept { return this->len; }
 	gaddr_t address() const noexcept { return this->ptr; }
 
 	std::string_view to_view(const machine_t& machine, std::size_t max_len = 16UL << 20) const
@@ -65,7 +65,7 @@ struct alignas(guest_word_align<W>) GuestRustString {
 	/// Rust holds a NonNull<u8>, so it must never be zero.
 	static constexpr gaddr_t DANGLING = GuestRustDangling<char>::value;
 	/// @brief The smallest allocation that Rust's RawVec makes for bytes
-	static constexpr std::size_t MIN_CAPACITY = GuestRustMinCapacity<char>::value;
+	static constexpr guest_size_t MIN_CAPACITY = GuestRustMinCapacity<char>::value;
 
 	gaddr_t cap;
 	gaddr_t ptr;
@@ -100,9 +100,9 @@ struct alignas(guest_word_align<W>) GuestRustString {
 	}
 
 	bool empty() const noexcept { return this->len == 0; }
-	std::size_t size() const noexcept { return this->len; }
-	std::size_t length() const noexcept { return this->len; }
-	std::size_t capacity() const noexcept { return this->cap; }
+	guest_size_t size() const noexcept { return this->len; }
+	guest_size_t length() const noexcept { return this->len; }
+	guest_size_t capacity() const noexcept { return this->cap; }
 	/// @brief The guest address of the bytes, which is only meaningful
 	/// when the string has a capacity.
 	gaddr_t data() const noexcept { return this->ptr; }
@@ -132,7 +132,7 @@ struct alignas(guest_word_align<W>) GuestRustString {
 
 	/// @brief Replace the contents of the string, reusing the allocation
 	/// when it is already big enough.
-	void set_string(machine_t& machine, const void* str, std::size_t len)
+	void set_string(machine_t& machine, const void* str, guest_size_t len)
 	{
 		this->reserve(machine, len);
 		if (len != 0)
@@ -144,7 +144,7 @@ struct alignas(guest_word_align<W>) GuestRustString {
 	}
 	/// @brief Overload that ignores the guest address of the string itself,
 	/// matching GuestStdString::set_string().
-	void set_string(machine_t& machine, gaddr_t /*self*/, const void* str, std::size_t len) {
+	void set_string(machine_t& machine, gaddr_t /*self*/, const void* str, guest_size_t len) {
 		this->set_string(machine, str, len);
 	}
 	void set_string(machine_t& machine, gaddr_t /*self*/, std::string_view str) {
@@ -152,11 +152,11 @@ struct alignas(guest_word_align<W>) GuestRustString {
 	}
 
 	/// @brief Append bytes to the end of the string (Rust's push_str).
-	void append(machine_t& machine, const void* str, std::size_t len)
+	void append(machine_t& machine, const void* str, guest_size_t len)
 	{
 		if (len == 0)
 			return;
-		this->reserve(machine, std::size_t(this->len) + len);
+		this->reserve(machine, guest_size_t(this->len) + len);
 		std::memcpy(machine.memory.template memarray<char>(this->ptr + this->len, len), str, len);
 		this->len += len;
 	}
@@ -172,12 +172,12 @@ struct alignas(guest_word_align<W>) GuestRustString {
 	/// @brief Make room for at least the given number of bytes in total.
 	/// Grows the same way Rust's RawVec does, so that a string built here
 	/// and one built by the guest end up with the same capacity.
-	void reserve(machine_t& machine, std::size_t capacity)
+	void reserve(machine_t& machine, guest_size_t capacity)
 	{
 		if (capacity <= this->cap)
 			return;
-		const std::size_t new_cap = std::max(std::max(capacity,
-			std::size_t(this->cap) * 2), MIN_CAPACITY);
+		const guest_size_t new_cap = std::max(std::max(capacity,
+			guest_size_t(this->cap) * 2), MIN_CAPACITY);
 
 		const gaddr_t new_ptr = machine.arena().malloc(new_cap);
 		if (new_ptr == 0)
@@ -210,7 +210,7 @@ struct alignas(guest_word_align<W>) GuestRustString {
 		const unsigned char* const end = p + bytes.size();
 		while (p < end) {
 			const unsigned c = *p;
-			std::size_t extra;
+			guest_size_t extra;
 			unsigned lower = 0x80, upper = 0xBF; // the usual continuation range
 			if (c < 0x80) { p += 1; continue; }
 			else if (c >= 0xC2 && c <= 0xDF) extra = 1;
@@ -223,13 +223,13 @@ struct alignas(guest_word_align<W>) GuestRustString {
 			else if (c == 0xF4) { extra = 3; upper = 0x8F; } // max U+10FFFF
 			else return false;
 
-			if (std::size_t(end - p) <= extra)
+			if (guest_size_t(end - p) <= extra)
 				return false;
 			// The first continuation byte can have a narrower range, which is
 			// what rejects the overlong encodings and the surrogate halves
 			if (p[1] < lower || p[1] > upper)
 				return false;
-			for (std::size_t i = 2; i <= extra; i++)
+			for (guest_size_t i = 2; i <= extra; i++)
 				if (p[i] < 0x80 || p[i] > 0xBF)
 					return false;
 			p += extra + 1;

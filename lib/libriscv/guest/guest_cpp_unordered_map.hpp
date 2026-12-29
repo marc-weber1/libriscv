@@ -121,9 +121,9 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	GuestStdUnorderedMap(const GuestStdUnorderedMap& other) = default;
 	GuestStdUnorderedMap& operator=(const GuestStdUnorderedMap& other) = default;
 
-	std::size_t size() const noexcept { return this->element_cnt; }
+	guest_size_t size() const noexcept { return this->element_cnt; }
 	bool empty() const noexcept { return this->element_cnt == 0; }
-	std::size_t bucket_count() const noexcept { return this->bucket_cnt; }
+	guest_size_t bucket_count() const noexcept { return this->bucket_cnt; }
 	float max_load_factor() const noexcept { return this->max_load; }
 	float load_factor() const noexcept {
 		return float(this->element_cnt) / float(this->bucket_cnt);
@@ -159,7 +159,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 		return this->find_node(machine, key) != 0;
 	}
 	template <typename KeyArg>
-	std::size_t count(const machine_t& machine, const KeyArg& key) const {
+	guest_size_t count(const machine_t& machine, const KeyArg& key) const {
 		return this->contains(machine, key) ? 1u : 0u;
 	}
 
@@ -218,7 +218,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 		if (this->element_cnt == 0)
 			return false;
 		const gaddr_t code = hasher::hash(machine, key);
-		const std::size_t bkt = this->bucket_index(code);
+		const guest_size_t bkt = this->bucket_index(code);
 		const gaddr_t prev = this->find_before_node(machine, bkt, key, code);
 		if (prev == 0)
 			return false;
@@ -227,7 +227,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 		node_type& node = this->node_at(machine, addr);
 		const gaddr_t next = node.next;
 		// The bucket of the next node decides whether this bucket becomes empty
-		const std::size_t next_bkt = next != 0
+		const guest_size_t next_bkt = next != 0
 			? this->bucket_index(this->node_hash(machine, this->node_at(machine, next)))
 			: bkt;
 
@@ -249,8 +249,8 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	void clear(machine_t& machine)
 	{
 		// Check the list before freeing anything in it
-		const std::size_t limit = this->validate(machine);
-		std::size_t freed = 0;
+		const guest_size_t limit = this->validate(machine);
+		guest_size_t freed = 0;
 		gaddr_t addr = this->before_begin;
 		while (addr != 0) {
 			// Freeing a key or a value writes to guest memory, which could
@@ -295,7 +295,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 			// Exactly one bucket points at the before_begin member: the bucket
 			// that holds the first node of the global list of nodes.
 			gaddr_t* bkts = this->bucket_array(machine);
-			const std::size_t bkt = this->bucket_index(
+			const guest_size_t bkt = this->bucket_index(
 				this->node_hash(machine, this->node_at(machine, this->before_begin)));
 			bkts[bkt] = self + BEFORE_BEGIN_OFF;
 		}
@@ -320,8 +320,8 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	template <typename F>
 	void for_each(const machine_t& machine, F&& callback) const
 	{
-		const std::size_t limit = this->element_cnt;
-		std::size_t visited = 0;
+		const guest_size_t limit = this->element_cnt;
+		guest_size_t visited = 0;
 		gaddr_t addr = this->before_begin;
 		CycleCheck check(addr);
 		while (addr != 0) {
@@ -337,10 +337,10 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	/// @brief Check that the node list ends, without visiting any node twice,
 	/// and that it holds no more nodes than the element count says.
 	/// @return The number of nodes in the list.
-	std::size_t validate(const machine_t& machine) const
+	guest_size_t validate(const machine_t& machine) const
 	{
-		const std::size_t limit = this->element_cnt;
-		std::size_t count = 0;
+		const guest_size_t limit = this->element_cnt;
+		guest_size_t count = 0;
 		gaddr_t addr = this->before_begin;
 		CycleCheck check(addr);
 		while (addr != 0) {
@@ -364,7 +364,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 			"Guest std::unordered_map: Nested guest containers must be read using for_each()");
 		std::unordered_map<host_key_type, host_mapped_type> result;
 		// The element count is not trusted: for_each() stops at a corrupt list
-		result.reserve(std::min(this->size(), std::size_t(1) << 16));
+		result.reserve(std::min(this->size(), guest_size_t(1) << 16));
 		this->for_each(machine, [&] (const K& key, const V& value) {
 			result.emplace(guest_object_to_host<W>(machine, key),
 				guest_object_to_host<W>(machine, value));
@@ -374,12 +374,12 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 
 	/// @brief Set the bucket count to at least count, rehashing the elements.
 	/// Mirrors std::unordered_map::rehash().
-	void rehash(machine_t& machine, gaddr_t self, std::size_t count)
+	void rehash(machine_t& machine, gaddr_t self, guest_size_t count)
 	{
 		check_max_load(this->max_load);
 		const gaddr_t saved_resize = this->next_resize;
-		std::size_t buckets =
-			std::max(this->bkt_for_elements(std::size_t(this->element_cnt) + 1), count);
+		guest_size_t buckets =
+			std::max(this->bkt_for_elements(guest_size_t(this->element_cnt) + 1), count);
 		buckets = this->next_bucket_count(buckets);
 		if (buckets != this->bucket_cnt)
 			this->rehash_buckets(machine, self, buckets);
@@ -389,7 +389,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 
 	/// @brief Make room for count elements without rehashing later.
 	/// Mirrors std::unordered_map::reserve().
-	void reserve(machine_t& machine, gaddr_t self, std::size_t count)
+	void reserve(machine_t& machine, gaddr_t self, guest_size_t count)
 	{
 		this->rehash(machine, self, this->bkt_for_elements(count));
 	}
@@ -420,7 +420,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	}
 
 	/// @brief The bucket that a hash code belongs to (__detail::_Mod_range_hashing)
-	std::size_t bucket_index(gaddr_t code) const {
+	guest_size_t bucket_index(gaddr_t code) const {
 		// A guest-provided map always has at least one bucket
 		if (this->bucket_cnt == 0)
 			throw std::runtime_error("Guest std::unordered_map has zero buckets");
@@ -444,7 +444,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	/// @brief The address of the node *before* the node of the given key, as
 	/// stored in the buckets. Mirrors _M_find_before_node().
 	template <typename KeyArg>
-	gaddr_t find_before_node(const machine_t& machine, std::size_t bkt,
+	gaddr_t find_before_node(const machine_t& machine, guest_size_t bkt,
 		const KeyArg& key, gaddr_t code) const
 	{
 		gaddr_t* bkts = this->bucket_array(machine);
@@ -485,22 +485,22 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	/// @brief Grow the bucket array when inserting n_ins elements would
 	/// exceed the load factor. Mirrors _Prime_rehash_policy::_M_need_rehash().
 	/// @return True when the map was rehashed.
-	bool maybe_rehash(machine_t& machine, gaddr_t self, std::size_t n_ins)
+	bool maybe_rehash(machine_t& machine, gaddr_t self, guest_size_t n_ins)
 	{
-		if (std::size_t(this->element_cnt) + n_ins <= this->next_resize)
+		if (guest_size_t(this->element_cnt) + n_ins <= this->next_resize)
 			return false;
 		check_max_load(this->max_load);
 		// A zero resize threshold means that no buckets have been allocated
 		// yet, in which case libstdc++ starts out with at least 11 buckets
-		const std::size_t elements = std::max(std::size_t(this->element_cnt) + n_ins,
-			this->next_resize == 0 ? std::size_t(11) : std::size_t(0));
+		const guest_size_t elements = std::max(guest_size_t(this->element_cnt) + n_ins,
+			this->next_resize == 0 ? guest_size_t(11) : guest_size_t(0));
 		const double min_buckets = elements / double(this->max_load);
 		if (min_buckets >= double(this->bucket_cnt)) {
 			// Saturating, as the bucket count is guest memory: an impossibly
 			// large count fails in next_bucket_count()
-			const std::size_t doubled = std::size_t(this->bucket_cnt) > SIZE_MAX / 2
-				? SIZE_MAX : std::size_t(this->bucket_cnt) * 2;
-			const std::size_t count = this->next_bucket_count(
+			const guest_size_t doubled = guest_size_t(this->bucket_cnt) > GUEST_SIZE_MAX / 2
+				? GUEST_SIZE_MAX : guest_size_t(this->bucket_cnt) * 2;
+			const guest_size_t count = this->next_bucket_count(
 				std::max(saturating_inc(floor_size(min_buckets)), doubled));
 			this->rehash_buckets(machine, self, count);
 			return true;
@@ -511,7 +511,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 
 	/// @brief The bucket count that libstdc++ would choose for count buckets,
 	/// which also updates the resize threshold. Mirrors _M_next_bkt().
-	std::size_t next_bucket_count(std::size_t count)
+	guest_size_t next_bucket_count(guest_size_t count)
 	{
 		using policy = GuestStdHashPolicy;
 		// Fail before changing the resize threshold
@@ -530,33 +530,33 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 		const uint32_t* const it = std::lower_bound(policy::primes + 6, last, count);
 		if (it == last) {
 			// Never rehash again, as we have reached the biggest bucket count
-			this->next_resize = std::size_t(-1);
-			return std::max(count, std::size_t(*last));
+			this->next_resize = guest_size_t(-1);
+			return std::max(count, guest_size_t(*last));
 		}
 		this->next_resize = floor_size(*it * double(this->max_load));
 		return *it;
 	}
 
 	/// @brief The bucket count needed to hold count elements
-	std::size_t bkt_for_elements(std::size_t count) const {
+	guest_size_t bkt_for_elements(guest_size_t count) const {
 		check_max_load(this->max_load);
 		return ceil_size(count / double(this->max_load));
 	}
 
-	std::size_t size_bytes() const noexcept {
+	guest_size_t size_bytes() const noexcept {
 		return this->bucket_cnt * sizeof(gaddr_t) + this->element_cnt * sizeof(node_type);
 	}
 
 	/// @brief Move every node into a newly allocated bucket array.
 	/// Mirrors _M_rehash_aux() for containers with unique keys.
-	void rehash_buckets(machine_t& machine, gaddr_t self, std::size_t count)
+	void rehash_buckets(machine_t& machine, gaddr_t self, guest_size_t count)
 	{
 		// No bucket array can be larger than the arena
 		if (count > MAX_BUCKETS)
 			throw std::bad_alloc();
 		// Check the list before relinking anything: relinking a cyclic list
 		// could turn it into a walk that never visits the same node twice
-		const std::size_t limit = this->validate(machine);
+		const guest_size_t limit = this->validate(machine);
 		const gaddr_t bbegin = self + BEFORE_BEGIN_OFF;
 		gaddr_t new_buckets;
 		if (count == 1) {
@@ -574,14 +574,14 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 		// Re-insert every node, which also reverses the order of the list
 		gaddr_t addr = this->before_begin;
 		this->before_begin = 0;
-		std::size_t bbegin_bkt = 0;
-		std::size_t moved = 0;
+		guest_size_t bbegin_bkt = 0;
+		guest_size_t moved = 0;
 		while (addr != 0) {
 			if (++moved > limit)
 				throw_corrupt_list();
 			node_type& node = this->node_at(machine, addr);
 			const gaddr_t next = node.next;
-			const std::size_t bkt = this->node_hash(machine, node) % count;
+			const guest_size_t bkt = this->node_hash(machine, node) % count;
 			if (bkts[bkt] == 0) {
 				node.next = this->before_begin;
 				this->before_begin = addr;
@@ -605,7 +605,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 
 	/// @brief Insert a node at the beginning of a bucket.
 	/// Mirrors _M_insert_bucket_begin().
-	void insert_bucket_begin(machine_t& machine, gaddr_t self, std::size_t bkt, gaddr_t addr)
+	void insert_bucket_begin(machine_t& machine, gaddr_t self, guest_size_t bkt, gaddr_t addr)
 	{
 		gaddr_t* bkts = this->bucket_array(machine);
 		if (bkts[bkt] != 0) {
@@ -621,7 +621,7 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 			this->before_begin = addr;
 			if (node.next != 0) {
 				// Update the bucket that pointed at before_begin
-				const std::size_t old_bkt = this->bucket_index(
+				const guest_size_t old_bkt = this->bucket_index(
 					this->node_hash(machine, this->node_at(machine, node.next)));
 				bkts[old_bkt] = addr;
 			}
@@ -630,8 +630,8 @@ struct alignas(guest_word_align<W>) GuestStdUnorderedMap
 	}
 
 	/// @brief Unlink the first node of a bucket. Mirrors _M_remove_bucket_begin().
-	void remove_bucket_begin(machine_t& machine, gaddr_t self, std::size_t bkt,
-		gaddr_t next, std::size_t next_bkt)
+	void remove_bucket_begin(machine_t& machine, gaddr_t self, guest_size_t bkt,
+		gaddr_t next, guest_size_t next_bkt)
 	{
 		if (next == 0 || next_bkt != bkt) {
 			// The bucket is now empty
@@ -701,21 +701,22 @@ private:
 		uint64_t steps = 0;
 	};
 
-	static std::size_t saturating_inc(std::size_t value) noexcept {
-		return value != SIZE_MAX ? value + 1 : value;
+	static constexpr guest_size_t GUEST_SIZE_MAX = ~guest_size_t(0);
+	static guest_size_t saturating_inc(guest_size_t value) noexcept {
+		return value != GUEST_SIZE_MAX ? value + 1 : value;
 	}
 	// std::floor and std::ceil for non-negative values. NaN and negative
-	// values give 0, and values too large for size_t saturate (converting
+	// values give 0, and values too large for guest_size_t saturate (converting
 	// those would be undefined behavior).
-	static std::size_t floor_size(double value) noexcept {
+	static guest_size_t floor_size(double value) noexcept {
 		if (!(value > 0.0))
 			return 0u;
-		if (value >= double(SIZE_MAX))
-			return SIZE_MAX;
-		return std::size_t(value);
+		if (value >= double(GUEST_SIZE_MAX))
+			return GUEST_SIZE_MAX;
+		return guest_size_t(value);
 	}
-	static std::size_t ceil_size(double value) noexcept {
-		const std::size_t result = floor_size(value);
+	static guest_size_t ceil_size(double value) noexcept {
+		const guest_size_t result = floor_size(value);
 		return double(result) < value ? saturating_inc(result) : result;
 	}
 };

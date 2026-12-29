@@ -25,7 +25,7 @@ struct alignas(guest_word_align<W>) GuestRustSlice {
 		: ptr(ptr), len(len) {}
 
 	bool empty() const noexcept { return this->len == 0; }
-	std::size_t size() const noexcept { return this->len; }
+	guest_size_t size() const noexcept { return this->len; }
 	gaddr_t address() const noexcept { return this->ptr; }
 
 	const T* as_array(const machine_t& machine, std::size_t max_bytes = 16UL << 20) const {
@@ -53,7 +53,7 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 	/// @brief The pointer of a vector that has not allocated anything
 	static constexpr gaddr_t DANGLING = GuestRustDangling<T>::value;
 	/// @brief The smallest allocation that Rust's RawVec makes for T
-	static constexpr std::size_t MIN_CAPACITY = GuestRustMinCapacity<T>::value;
+	static constexpr guest_size_t MIN_CAPACITY = GuestRustMinCapacity<T>::value;
 
 	gaddr_t cap;
 	gaddr_t ptr;
@@ -63,7 +63,7 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 		: cap(0), ptr(DANGLING), len(0) {}
 
 	/// @brief Create a vector of value-initialized elements
-	GuestRustVec(machine_t& machine, std::size_t elements)
+	GuestRustVec(machine_t& machine, guest_size_t elements)
 		: cap(0), ptr(DANGLING), len(0)
 	{
 		this->resize(machine, elements);
@@ -103,30 +103,30 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 	}
 
 	bool empty() const noexcept { return this->len == 0; }
-	std::size_t size() const noexcept { return this->len; }
-	std::size_t capacity() const noexcept { return this->cap; }
+	guest_size_t size() const noexcept { return this->len; }
+	guest_size_t capacity() const noexcept { return this->cap; }
 	gaddr_t data() const noexcept { return this->ptr; }
 
-	std::size_t size_bytes() const noexcept { return this->len * sizeof(T); }
-	std::size_t capacity_bytes() const noexcept { return this->cap * sizeof(T); }
+	guest_size_t size_bytes() const noexcept { return this->len * sizeof(T); }
+	guest_size_t capacity_bytes() const noexcept { return this->cap * sizeof(T); }
 
 	/// @brief Borrow the whole vector as a Rust slice
 	GuestRustSlice<W, T> as_slice() const noexcept {
 		return GuestRustSlice<W, T>(this->ptr, this->len);
 	}
 
-	gaddr_t address_at(std::size_t index) const {
+	gaddr_t address_at(guest_size_t index) const {
 		if (index >= this->len)
 			throw std::out_of_range("Guest Rust Vec index out of range");
 		return this->ptr + index * sizeof(T);
 	}
 
-	T& at(machine_t& machine, std::size_t index, std::size_t max_bytes = 16UL << 20) {
+	T& at(machine_t& machine, guest_size_t index, std::size_t max_bytes = 16UL << 20) {
 		if (index >= this->len)
 			throw std::out_of_range("Guest Rust Vec index out of range");
 		return this->as_array(machine, max_bytes)[index];
 	}
-	const T& at(const machine_t& machine, std::size_t index, std::size_t max_bytes = 16UL << 20) const {
+	const T& at(const machine_t& machine, guest_size_t index, std::size_t max_bytes = 16UL << 20) const {
 		if (index >= this->len)
 			throw std::out_of_range("Guest Rust Vec index out of range");
 		return this->as_array(machine, max_bytes)[index];
@@ -192,14 +192,14 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 		this->len = 0;
 	}
 
-	void resize(machine_t& machine, std::size_t new_size)
+	void resize(machine_t& machine, guest_size_t new_size)
 	{
 		if (new_size < this->len) {
 			this->free_elements(machine, new_size, this->len);
 		} else if (new_size > this->len) {
 			this->reserve(machine, new_size);
 			T* array = machine.memory.template memarray<T>(this->ptr, new_size);
-			for (std::size_t i = this->len; i < new_size; i++)
+			for (guest_size_t i = this->len; i < new_size; i++)
 				new (&array[i]) T();
 		}
 		this->len = new_size;
@@ -207,12 +207,12 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 
 	/// @brief Make room for at least the given number of elements in total.
 	/// Grows the same way Rust's RawVec does.
-	void reserve(machine_t& machine, std::size_t elements)
+	void reserve(machine_t& machine, guest_size_t elements)
 	{
 		if (elements <= this->cap)
 			return;
-		const std::size_t new_cap = std::max(std::max(elements,
-			std::size_t(this->cap) * 2), MIN_CAPACITY);
+		const guest_size_t new_cap = std::max(std::max(elements,
+			guest_size_t(this->cap) * 2), MIN_CAPACITY);
 
 		const gaddr_t new_ptr = machine.arena().malloc(new_cap * sizeof(T));
 		if (new_ptr == 0)
@@ -225,7 +225,7 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 		this->cap = new_cap;
 	}
 
-	void assign(machine_t& machine, const T* values, std::size_t count)
+	void assign(machine_t& machine, const T* values, guest_size_t count)
 	{
 		this->clear(machine);
 		this->reserve(machine, count);
@@ -252,7 +252,7 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 	/// @brief Replace the contents of the vector with the given array, by
 	/// assuming ownership of the array memory (which must have been
 	/// allocated in the guest arena and properly initialized).
-	void assume_ownership(machine_t& machine, gaddr_t array, std::size_t count)
+	void assume_ownership(machine_t& machine, gaddr_t array, guest_size_t count)
 	{
 		this->free(machine);
 		this->ptr = array;
@@ -274,7 +274,7 @@ struct alignas(guest_word_align<W>) GuestRustVec {
 		std::vector<std::string> vec;
 		const T* array = machine.memory.template memarray<T>(this->ptr, this->len);
 		vec.reserve(this->len);
-		for (std::size_t i = 0; i < this->len; i++)
+		for (guest_size_t i = 0; i < this->len; i++)
 			vec.push_back(array[i].to_string(machine));
 		return vec;
 	}
@@ -300,19 +300,19 @@ private:
 	void reserve_one(machine_t& machine) {
 		if (this->len == std::numeric_limits<gaddr_t>::max())
 			throw std::runtime_error("Adding an element would overflow the guest Rust Vec length");
-		this->reserve(machine, std::size_t(this->len) + 1);
+		this->reserve(machine, guest_size_t(this->len) + 1);
 	}
 
 	/// @brief Drop the elements [begin, end), which follows the vector's
 	/// pointer, and so is one level deeper into a tree of guest objects.
-	void free_elements(machine_t& machine, std::size_t begin, std::size_t end,
+	void free_elements(machine_t& machine, guest_size_t begin, guest_size_t end,
 		unsigned depth = 0)
 	{
 		if (begin >= end)
 			return;
 		const unsigned inner = guest_nesting_enter(depth);
 		T* array = this->as_array(machine);
-		for (std::size_t i = begin; i < end; i++)
+		for (guest_size_t i = begin; i < end; i++)
 			free_guest_object<W>(machine, array[i], inner);
 	}
 };
