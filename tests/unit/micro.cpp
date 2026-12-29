@@ -1080,6 +1080,43 @@ TEST_CASE("Shared execute segments survive a forged CRC32-C", "[Micro]")
 	REQUIRE(machine_a.memory.exec_segment_for(V) == machine_c.memory.exec_segment_for(V));
 }
 
+// A loadable program made of nothing but code, so that no compiler is needed.
+// The size of its segment can be a lie.
+static constexpr uint64_t TINY_ELF_BASE = 0x10000;
+static constexpr uint64_t TINY_ELF_CODE = TINY_ELF_BASE
+	+ sizeof(Elf<RISCV64>::Header) + sizeof(Elf<RISCV64>::ProgramHeader);
+static std::vector<uint8_t> tiny_elf(const std::vector<uint32_t>& code, uint64_t extra_size = 0)
+{
+	using Ehdr = Elf<RISCV64>::Header;
+	using Phdr = Elf<RISCV64>::ProgramHeader;
+	const size_t code_end = TINY_ELF_CODE - TINY_ELF_BASE + code.size() * 4;
+	// The loader requires a section header, but it may be empty
+	std::vector<uint8_t> elf(code_end + sizeof(Elf<RISCV64>::SectionHeader));
+	Ehdr ehdr {};
+	std::memcpy(ehdr.e_ident, "\x7F" "ELF\x02\x01\x01", 7);
+	ehdr.e_type = 2;      // ET_EXEC
+	ehdr.e_machine = 243; // EM_RISCV
+	ehdr.e_version = 1;
+	ehdr.e_entry = TINY_ELF_CODE;
+	ehdr.e_phoff = sizeof(Ehdr);
+	ehdr.e_ehsize = sizeof(Ehdr);
+	ehdr.e_phentsize = sizeof(Phdr);
+	ehdr.e_phnum = 1;
+	ehdr.e_shoff = code_end;
+	ehdr.e_shentsize = sizeof(Elf<RISCV64>::SectionHeader);
+	ehdr.e_shnum = 1;
+	Phdr phdr {};
+	phdr.p_type = 1;  // PT_LOAD
+	phdr.p_flags = 5; // Readable and executable
+	phdr.p_vaddr = phdr.p_paddr = TINY_ELF_BASE;
+	phdr.p_filesz = phdr.p_memsz = code_end + extra_size;
+	phdr.p_align = 0x1000;
+	std::memcpy(elf.data(), &ehdr, sizeof(ehdr));
+	std::memcpy(elf.data() + sizeof(ehdr), &phdr, sizeof(phdr));
+	std::memcpy(elf.data() + (TINY_ELF_CODE - TINY_ELF_BASE), code.data(), code.size() * 4);
+	return elf;
+}
+
 TEST_CASE("Misaligned guest loads and stores", "[Micro]")
 {
 	// Loads and stores of every width, with the address in A0 and the value in
@@ -1100,39 +1137,12 @@ TEST_CASE("Misaligned guest loads and stores", "[Micro]")
 	}};
 	// Only a loaded program uses the flat arena. Pages round the address down
 	// instead, see RISCV_FORCE_ALIGN_MEMORY.
-	using Ehdr = Elf<RISCV64>::Header;
-	using Phdr = Elf<RISCV64>::ProgramHeader;
-	static constexpr uint64_t BASE = 0x10000, CODE = BASE + sizeof(Ehdr) + sizeof(Phdr);
 	std::vector<uint32_t> code;
 	for (const auto& access : accesses) {
 		code.push_back(access.instruction);
 		code.push_back(0x10500073); // WFI
 	}
-	const size_t code_end = CODE - BASE + code.size() * 4;
-	// The loader requires a section header, but it may be empty
-	std::vector<uint8_t> elf(code_end + sizeof(Elf<RISCV64>::SectionHeader));
-	Ehdr ehdr {};
-	std::memcpy(ehdr.e_ident, "\x7F" "ELF\x02\x01\x01", 7);
-	ehdr.e_type = 2;      // ET_EXEC
-	ehdr.e_machine = 243; // EM_RISCV
-	ehdr.e_version = 1;
-	ehdr.e_entry = CODE;
-	ehdr.e_phoff = sizeof(Ehdr);
-	ehdr.e_ehsize = sizeof(Ehdr);
-	ehdr.e_phentsize = sizeof(Phdr);
-	ehdr.e_phnum = 1;
-	ehdr.e_shoff = code_end;
-	ehdr.e_shentsize = sizeof(Elf<RISCV64>::SectionHeader);
-	ehdr.e_shnum = 1;
-	Phdr phdr {};
-	phdr.p_type = 1;  // PT_LOAD
-	phdr.p_flags = 5; // Readable and executable
-	phdr.p_vaddr = phdr.p_paddr = BASE;
-	phdr.p_filesz = phdr.p_memsz = code_end;
-	phdr.p_align = 0x1000;
-	std::memcpy(elf.data(), &ehdr, sizeof(ehdr));
-	std::memcpy(elf.data() + sizeof(ehdr), &phdr, sizeof(phdr));
-	std::memcpy(elf.data() + (CODE - BASE), code.data(), code.size() * 4);
+	const auto elf = tiny_elf(code);
 
 	static constexpr uint64_t DATA = 0x40000, VALUE = 0x8899AABBCCDDEEFFull;
 	Machine<RISCV64> machine { elf, { .memory_max = 4ull << 20 } };
@@ -1148,7 +1158,7 @@ TEST_CASE("Misaligned guest loads and stores", "[Micro]")
 		machine.cpu.reg(REG_ARG0) = address;
 		machine.cpu.reg(REG_ARG1) = VALUE;
 		machine.cpu.registers().getfl(11).load_u64(VALUE);
-		machine.cpu.jump(CODE + i * 8);
+		machine.cpu.jump(TINY_ELF_CODE + i * 8);
 		if (step)
 			machine.cpu.step_one();
 		else
@@ -1173,4 +1183,29 @@ TEST_CASE("Misaligned guest loads and stores", "[Micro]")
 			REQUIRE(machine.memory.template read<uint8_t>(address - 1) == 0x90 + offset);
 		}
 	}
+}
+
+TEST_CASE("Guest sizes above 4GB are not truncated", "[Micro]")
+{
+	// On a 32-bit host these used to become 0, 16 or the size of the code
+	static constexpr uint64_t FOUR_GB = 1ull << 32, ADDR = 0x40000;
+	const std::vector<uint32_t> code { 0x10500073 }; // WFI
+	Machine<RISCV64> machine { tiny_elf(code), { .memory_max = 4ull << 20 } };
+	auto& memory = machine.memory;
+
+	REQUIRE(memory.memview(ADDR, 16).size() == 16);
+	for (const uint64_t size : { FOUR_GB, FOUR_GB + 16 }) {
+		REQUIRE_THROWS_AS(memory.memview(ADDR, size), MachineException);
+		REQUIRE_THROWS_AS(memory.writable_memview(ADDR, size), MachineException);
+		REQUIRE_THROWS_AS(memory.membuffer(ADDR, size), MachineException);
+		REQUIRE_THROWS_AS(memory.memarray<uint8_t>(ADDR, size), MachineException);
+		// The arguments of a host function
+		machine.cpu.reg(REG_ARG0) = ADDR;
+		machine.cpu.reg(REG_ARG1) = size;
+		REQUIRE_THROWS_AS(machine.sysarg<std::string_view>(0), MachineException);
+	}
+
+	// A segment that is larger than the file
+	REQUIRE_THROWS_AS((Machine<RISCV64> { tiny_elf(code, FOUR_GB), { .memory_max = 4ull << 20 } }),
+		MachineException);
 }

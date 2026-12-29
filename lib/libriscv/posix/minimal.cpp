@@ -35,9 +35,9 @@ namespace riscv
 	{
 		const int vfd = machine.template sysarg<int>(0);
 		const auto address = machine.sysarg(1);
-		const size_t len = machine.sysarg(2);
+		const auto len = machine.sysarg(2);
 		SYSPRINT("SYSCALL write, fd: %d addr: 0x%lX, len: %zu\n",
-				vfd, (long) address, len);
+				vfd, (long)address, (size_t)len);
 		// We only accept standard output pipes, for now :)
 		if (vfd == 1 || vfd == 2) {
 			// Zero-copy retrieval of buffers (64kb)

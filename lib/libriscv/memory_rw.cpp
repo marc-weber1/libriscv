@@ -111,7 +111,7 @@ namespace riscv
 #endif // RISCV_VIRTUAL_PAGING
 
 	template <int W>
-	void Memory<W>::set_page_attr(address_t dst, size_t len, PageAttributes attr)
+	void Memory<W>::set_page_attr(address_t dst, uint64_t len, PageAttributes attr)
 	{
 		if constexpr (!virtual_paging_enabled) {
 			(void)dst; (void)len; (void)attr;
@@ -121,12 +121,12 @@ namespace riscv
 		if (len == 0)
 			return;
 		// No range covers more than the whole address space
-		if constexpr (sizeof(address_t) < sizeof(size_t))
-			len = std::min(len, size_t(std::numeric_limits<address_t>::max()) + 1);
+		if constexpr (sizeof(address_t) < sizeof(uint64_t))
+			len = std::min(len, uint64_t(std::numeric_limits<address_t>::max()) + 1);
 		// A range that wraps around is two ranges
 		const address_t last = dst + address_t(len - 1);
 		if (last < dst) {
-			const size_t head = size_t(address_t(0) - dst);
+			const uint64_t head = uint64_t(address_t(0) - dst);
 			this->set_page_attr(dst, head, attr);
 			this->set_page_attr(0, len - head, attr);
 			return;
@@ -136,7 +136,7 @@ namespace riscv
 		// visit the arena pages in range (and only the pages that exist)
 		const address_t firstpage = page_number(dst);
 		const address_t endpage   = page_number(last) + 1;
-		if (attr.is_default() && size_t(endpage - firstpage) > m_pages.size())
+		if (attr.is_default() && uint64_t(endpage - firstpage) > m_pages.size())
 		{
 			address_t arena_end = 0;
 			if constexpr (flat_readwrite_arena)
@@ -157,7 +157,7 @@ namespace riscv
 		while (len > 0)
 		{
 			const size_t offset = dst & (Page::size()-1); // offset within page
-			const size_t size = std::min(Page::size() - offset, len);
+			const size_t size = std::min<uint64_t>(Page::size() - offset, len);
 			const address_t pageno = page_number(dst);
 			this->set_pageno_attr(pageno, attr);
 
@@ -168,7 +168,7 @@ namespace riscv
 	}
 
 	template <int W>
-	void Memory<W>::free_pages(address_t dst, size_t len)
+	void Memory<W>::free_pages(address_t dst, uint64_t len)
 	{
 		if constexpr (!virtual_paging_enabled) {
 			(void)dst; (void)len;
@@ -176,10 +176,10 @@ namespace riscv
 		}
 #ifdef RISCV_VIRTUAL_PAGING
 		address_t pageno = page_number(dst);
-		address_t end = pageno + page_number((len + (Page::size() - 1)) & ~(Page::size() - 1));
+		address_t end = pageno + page_number((len + (Page::size() - 1)) & ~uint64_t(Page::size() - 1));
 		// A guest can free an enormous range, so when the range is larger
 		// than the page table it's cheaper to iterate the page table instead
-		if (size_t(end - pageno) > m_pages.size())
+		if (uint64_t(end - pageno) > m_pages.size())
 		{
 			for (auto it = m_pages.begin(); it != m_pages.end(); )
 			{
@@ -248,7 +248,7 @@ namespace riscv
 #endif // RISCV_VIRTUAL_PAGING
 
 	template <int W>
-	void Memory<W>::memdiscard(address_t dst, size_t len, bool ignore_protections)
+	void Memory<W>::memdiscard(address_t dst, uint64_t len, bool ignore_protections)
 	{
 		if constexpr (!virtual_paging_enabled) {
 			(void)ignore_protections;
@@ -260,7 +260,7 @@ namespace riscv
 			const address_t roend =
 				(initial_rodata_end() + Page::size()-1) & ~address_t(Page::size()-1);
 			if (dst < roend) {
-				const size_t skip = std::min(len, size_t(roend - dst));
+				const uint64_t skip = std::min<uint64_t>(len, roend - dst);
 				dst += skip;
 				len -= skip;
 				if (len == 0)
@@ -280,7 +280,7 @@ namespace riscv
 			return;
 		const address_t room = address_t(~address_t(0)) - dst;
 		if (len - 1 > room)
-			len = size_t(room) + 1;
+			len = uint64_t(room) + 1;
 		const address_t last = dst + address_t(len - 1);
 
 		// A guest can discard an enormous range, so when the range spans more
@@ -288,7 +288,7 @@ namespace riscv
 		// part inside the arena and then visit only the pages that exist
 		const address_t firstpage = page_number(dst);
 		const address_t endpage   = page_number(last) + 1;
-		if (size_t(endpage - firstpage) > m_pages.size())
+		if (uint64_t(endpage - firstpage) > m_pages.size())
 		{
 			if constexpr (flat_readwrite_arena) {
 				if (dst < memory_arena_size()) {
@@ -321,7 +321,7 @@ namespace riscv
 		while (len > 0)
 		{
 			const size_t offset = dst & (Page::size()-1); // offset within page
-			const size_t size = std::min(Page::size() - offset, len);
+			const size_t size = std::min<uint64_t>(Page::size() - offset, len);
 			const address_t pageno = page_number(dst);
 
 			// We only use the page table now because we have previously
@@ -338,8 +338,8 @@ namespace riscv
 					if constexpr (MADVISE_ENABLED) {
 						// XXX: doesn't scale on busy server
 						if (offset == 0 && size == Page::size()) {
-							const size_t new_size = std::min(len & ~size_t(Page::size()-1),
-								size_t(memory_arena_size() - dst));
+							const size_t new_size = std::min<uint64_t>(len & ~uint64_t(Page::size()-1),
+								memory_arena_size() - dst);
 
 							auto* baseptr = &((uint8_t *)m_arena.data)[dst];
 							if (madvise(baseptr, new_size, MADV_DONTNEED) != 0)

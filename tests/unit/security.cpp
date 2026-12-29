@@ -975,7 +975,7 @@ TEST_CASE("C11: a preempted segment is not evicted", "[Security]")
 }
 
 template <int W>
-static void discard_past_the_top(riscv::address_type<W> dst, size_t len, riscv::address_type<W> far)
+static void discard_past_the_top(riscv::address_type<W> dst, uint64_t len, riscv::address_type<W> far)
 {
 	static const std::vector<uint8_t> empty;
 	riscv::Machine<W> machine { empty, { .memory_max = MAX_MEMORY } };
@@ -995,16 +995,16 @@ static void discard_past_the_top(riscv::address_type<W> dst, size_t len, riscv::
 TEST_CASE("C12: discarding past the top of the address space ends there", "[Security]")
 {
 	static constexpr uint64_t FAR64 = 0x1000000000;
-	for (const size_t len : { ~size_t(0), size_t(0xFFFFFFFFFFFFF930), size_t(-0x3000) })
+	for (const uint64_t len : { ~uint64_t(0), uint64_t(0xFFFFFFFFFFFFF930), uint64_t(-0x3000) })
 		discard_past_the_top<RISCV64>(0x3000, len, FAR64);
-	discard_past_the_top<RISCV64>(0x3800, ~size_t(0), FAR64);
-	discard_past_the_top<RISCV64>(0x0, ~size_t(0), FAR64);
+	discard_past_the_top<RISCV64>(0x3800, ~uint64_t(0), FAR64);
+	discard_past_the_top<RISCV64>(0x0, ~uint64_t(0), FAR64);
 
 	static constexpr uint32_t FAR32 = 0x80000000;
-	for (const size_t len : { ~size_t(0), size_t(0xFFFFF930), size_t(0x100000000 - 0x3000), size_t(1) << 40 })
+	for (const uint64_t len : { ~uint64_t(0), uint64_t(0xFFFFF930), uint64_t(0x100000000 - 0x3000), uint64_t(1) << 40 })
 		discard_past_the_top<RISCV32>(0x3000, len, FAR32);
-	discard_past_the_top<RISCV32>(0x3800, ~size_t(0), FAR32);
-	discard_past_the_top<RISCV32>(0x0, ~size_t(0), FAR32);
+	discard_past_the_top<RISCV32>(0x3800, ~uint64_t(0), FAR32);
+	discard_past_the_top<RISCV32>(0x0, ~uint64_t(0), FAR32);
 }
 
 TEST_CASE("C12: madvise(MADV_DONTNEED) with a wrapping length", "[Security]")

@@ -262,7 +262,7 @@ namespace riscv
 	void Memory<W>::binary_load_ph(const MachineOptions<W>& options,
 		const typename Elf::ProgramHeader* hdr, const address_t vaddr)
 	{
-		const size_t len = hdr->p_filesz;
+		const uint64_t len = hdr->p_filesz;
 		if (m_binary.size() <= hdr->p_offset ||
 			hdr->p_offset + len < hdr->p_offset)
 		{
@@ -278,7 +278,7 @@ namespace riscv
 
 		if (options.verbose_loader) {
 		printf("* Loading program of size %zu from %p to virtual %p -> %p\n",
-				len, src, (void*)uintptr_t(vaddr), (void*)uintptr_t(vaddr + len));
+				size_t(len), src, (void*)uintptr_t(vaddr), (void*)uintptr_t(vaddr + len));
 		}
 		// Serialize pages cannot be called with len == 0,
 		// and there is nothing further to do.
@@ -320,7 +320,7 @@ namespace riscv
 			// A shared image already holds the bytes below its end, read-only
 			const address_t shared_end = this->shared_rodata_end();
 			const size_t skip = (vaddr < shared_end)
-				? std::min(len, size_t(shared_end - vaddr)) : 0u;
+				? std::min<uint64_t>(len, shared_end - vaddr) : 0u;
 			if (skip < len)
 				std::memcpy(&((char*)m_arena.data)[vaddr + skip], src + skip, len - skip);
 		} else {

@@ -418,9 +418,9 @@ static void syscall_read(Machine<W>& machine)
 {
 	const int  vfd     = machine.template sysarg<int>(0);
 	const auto address = machine.sysarg(1);
-	const size_t len   = machine.sysarg(2);
+	const auto len     = machine.sysarg(2);
 	SYSPRINT("SYSCALL read, vfd: %d addr: 0x%lX, len: %zu\n",
-		vfd, (long)address, len);
+		vfd, (long)address, (size_t)len);
 	// We have special stdin handling
 	if (vfd == 0) {
 		// Arbitrary maximum read length
@@ -457,10 +457,10 @@ static void syscall_pread64(Machine<W>& machine)
 {
 	const int  vfd     = machine.template sysarg<int>(0);
 	const auto address = machine.sysarg(1);
-	const size_t len   = machine.sysarg(2);
+	const auto len     = machine.sysarg(2);
 	const auto offset  = machine.sysarg(3);
 	SYSPRINT("SYSCALL pread64, vfd: %d addr: 0x%lX, len: %zu, offset: %lu\n",
-		vfd, (long)address, len, (long)offset);
+		vfd, (long)address, (size_t)len, (long)offset);
 	if (machine.has_file_descriptors()) {
 		const int real_fd = machine.fds().translate(vfd);
 
@@ -499,9 +499,9 @@ static void syscall_write(Machine<W>& machine)
 {
 	const int  vfd     = machine.template sysarg<int>(0);
 	const auto address = machine.sysarg(1);
-	const size_t len   = machine.sysarg(2);
+	const auto len     = machine.sysarg(2);
 	SYSPRINT("SYSCALL write, fd: %d addr: 0x%lX, len: %zu\n",
-		vfd, (long)address, len);
+		vfd, (long)address, (size_t)len);
 	// Zero-copy retrieval of buffers
 	std::array<riscv::vBuffer, 64> buffers;
 
@@ -640,7 +640,7 @@ static void syscall_writev(Machine<W>& machine)
 		{
 			auto& iov = vec.at(i);
 			auto src_g = (address_type<W>) iov.iov_base;
-			auto len_g = (size_t) iov.iov_len;
+			auto len_g = (address_type<W>) iov.iov_len;
 
 			vec_cnt +=
 				machine.memory.gather_buffers_from_range(buffers.size() - vec_cnt, &buffers[vec_cnt], src_g, len_g);

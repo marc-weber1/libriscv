@@ -163,8 +163,9 @@ struct Arena
 	Arena(uint64_t base, uint64_t end, unsigned max_chunks);
 	Arena(const Arena& other);
 
-	PointerType malloc(size_t size);
-	ReallocResult realloc(PointerType old, size_t size);
+	// Sizes come from the guest, and may not fit in the host size_t
+	PointerType malloc(uint64_t size);
+	ReallocResult realloc(PointerType old, uint64_t size);
 	size_t size(PointerType src, bool allow_free = false) const;
 	signed int free(PointerType);
 	PointerType seq_alloc_aligned(size_t size, size_t alignment,
@@ -648,10 +649,11 @@ inline void Arena::internal_free(uint32_t idx)
 	bin_insert(idx);
 }
 
-inline Arena::PointerType Arena::malloc(size_t size)
+inline Arena::PointerType Arena::malloc(uint64_t size)
 {
-	const size_t length = fixup_size(size);
 	++m_allocation_counter;
+	if (UNLIKELY(size > m_total)) return 0;
+	const size_t length = fixup_size(size_t(size));
 	if (UNLIKELY(length > m_total)) return 0;
 	const uint32_t idx = bin_search(length);
 	if (idx == ArenaChunk::NO_CHUNK) return 0;
@@ -732,14 +734,15 @@ inline Arena::PointerType Arena::seq_alloc_aligned(size_t size, size_t alignment
 	return slab(idx).data;
 }
 
-inline Arena::ReallocResult Arena::realloc(PointerType ptr, size_t newsize)
+inline Arena::ReallocResult Arena::realloc(PointerType ptr, uint64_t newsize)
 {
 	if (ptr == 0) return {malloc(newsize), 0};
-	const size_t length = fixup_size(newsize);
+	if (UNLIKELY(newsize > m_total)) return {0, 0};
+	const size_t length = fixup_size(size_t(newsize));
 	if (UNLIKELY(length > m_total)) return {0, 0};
 	const uint32_t idx = begin_find_used(ptr);
 	if (UNLIKELY(idx == ArenaChunk::NO_CHUNK))
-		return m_realloc_unknown_chunk(ptr, newsize);
+		return m_realloc_unknown_chunk(ptr, size_t(newsize));
 	if (slab(idx).size >= length) return {slab(idx).data, 0};
 	const size_t old_len = slab(idx).size;
 	if (slab(idx).next != ArenaChunk::NO_CHUNK && slab(slab(idx).next).free) {

@@ -138,6 +138,7 @@ TEST_CASE("Native heap hostile sizes and pointers fail closed", "[Heap][ArenaHos
 	const auto ptr = arena.malloc(128);
 	REQUIRE(ptr != 0);
 	REQUIRE(std::get<0>(arena.realloc(ptr, std::numeric_limits<size_t>::max())) == 0);
+	REQUIRE(std::get<0>(arena.realloc(ptr, (uint64_t{1} << 32u) + 16u)) == 0);
 	const size_t after_alloc = arena.bytes_free();
 	for (uint32_t bad : {BASE - 16u, ptr + 8u, END, 0xdeadbeefu}) {
 		REQUIRE(arena.free(bad) == -1);
@@ -167,9 +168,13 @@ TEST_CASE("Native heap syscall layer rejects hostile guest inputs", "[Heap][Aren
 	REQUIRE(syscall(500, std::numeric_limits<uint64_t>::max() - 15u) == 0);
 	REQUIRE(syscall(500, uint64_t{1} << 32u) == 0);
 	REQUIRE(syscall(501, uint64_t{1} << 32u, uint64_t{1} << 32u) == 0);
+	REQUIRE(syscall(501, uint64_t{1} << 32u, 1) == 0);
+	REQUIRE(syscall(501, 1, uint64_t{1} << 32u) == 0);
+	REQUIRE(syscall(501, (uint64_t{1} << 32u) + 1u, 16) == 0);
 	const uint64_t ptr = syscall(500, 128);
 	REQUIRE(ptr != 0);
 	REQUIRE(syscall(502, ptr, std::numeric_limits<uint64_t>::max()) == 0);
+	REQUIRE(syscall(502, ptr, (uint64_t{1} << 32u) + 16u) == 0);
 	const size_t free_before = machine.arena().bytes_free();
 	for (uint64_t bad : {uint64_t(heap - 16u), ptr + 8u,
 		uint64_t(heap + (8u << 20)), uint64_t(0xdeadbeef)}) {

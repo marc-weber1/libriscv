@@ -51,25 +51,27 @@ namespace riscv
 		void write_paging(address_t dst, T value);
 #endif
 
-		void memset(address_t dst, uint8_t value, size_t len);
+		// NOTE: The length of a guest range is always 64-bit, as a guest can have
+		// larger registers than the host. A narrowed length passes bounds-checks.
+		void memset(address_t dst, uint8_t value, uint64_t len);
 		void memcpy(address_t dst, const void* src, size_t);
 		void memcpy(address_t dst, Machine<W>& srcm, address_t src, address_t len);
 		void memcpy_out(void* dst, address_t src, size_t) const;
 		// Copy between overlapping memory regions. Only available when flat_readwrite_arena is enabled!
-		bool try_memmove(address_t dst, address_t src, size_t len);
+		bool try_memmove(address_t dst, address_t src, uint64_t len);
 		// Compare bounded memory
-		int memcmp(address_t p1, address_t p2, size_t len) const;
-		int memcmp(const void* p1, address_t p2, size_t len) const;
+		int memcmp(address_t p1, address_t p2, uint64_t len) const;
+		int memcmp(const void* p1, address_t p2, uint64_t len) const;
 		// Perform the equivalent of MADV_DONTNEED on memory region
-		void memdiscard(address_t dst, size_t len, bool ignore_protections);
+		void memdiscard(address_t dst, uint64_t len, bool ignore_protections);
 		/* Fill an array of buffers pointing to complete guest virtual [addr, len].
 		   Throws an exception if there was a protection violation.
 		   Returns the number of buffers filled, or an exception if not enough. */
-		size_t gather_buffers_from_range(size_t cnt, vBuffer[], address_t addr, size_t len) const;
-		size_t gather_writable_buffers_from_range(size_t cnt, vBuffer[], address_t addr, size_t len);
+		size_t gather_buffers_from_range(size_t cnt, vBuffer[], address_t addr, uint64_t len) const;
+		size_t gather_writable_buffers_from_range(size_t cnt, vBuffer[], address_t addr, uint64_t len);
 		// Gather fragmented virtual memory into a buffer abstraction that can output
 		// to a vector, a string and check sequentiality.
-		riscv::Buffer membuffer(address_t addr, size_t len, size_t maxlen = 16ul << 20) const;
+		riscv::Buffer membuffer(address_t addr, uint64_t len, size_t maxlen = 16ul << 20) const;
 
 		/// @brief View known-sequential read/write virtual memory (or throw exception)
 		/// @param addr The address to start reading from
@@ -77,20 +79,20 @@ namespace riscv
 		/// @param maxlen The maximum number of bytes to read
 		/// @return A string_view of the readable memory
 		/// @note Do not attempt to write to the memory region, as it may be read-only
-		std::string_view memview(address_t addr, size_t len, size_t maxlen = 16ul << 20) const;
+		std::string_view memview(address_t addr, uint64_t len, size_t maxlen = 16ul << 20) const;
 
 		/// @brief View known-sequential writable virtual memory (or throw exception)
 		/// @param addr The address to start reading from
 		/// @param len The number of bytes to read
 		/// @param maxlen The maximum number of bytes to read
 		/// @return A string_view of the readable/writable memory
-		std::string_view writable_memview(address_t addr, size_t len, size_t maxlen = 16ul << 20) const;
+		std::string_view writable_memview(address_t addr, uint64_t len, size_t maxlen = 16ul << 20) const;
 
 #ifdef RISCV_SPAN_AVAILABLE
 		// View known-sequential virtual memory as array of T with given number of elements (or throw exception)
 		// This always uses writable_memview() under the hood to ensure the memory is writable
 		template <typename T>
-		std::span<T> memspan(address_t addr, size_t elements, size_t maxlen = 16ul << 20) const;
+		std::span<T> memspan(address_t addr, uint64_t elements, size_t maxlen = 16ul << 20) const;
 		template <typename T, size_t N>
 		std::span<T, N> memspan(address_t addr, size_t maxlen = 16ul << 20) const { return memspan<T>(addr, N, maxlen).template first<N>(); }
 #endif
@@ -109,12 +111,12 @@ namespace riscv
 		/// @param maxbytes The maximum number of bytes to read
 		/// @return A pointer to the array, or nullptr if the memory region is not sequential or too large
 		template <typename T>
-		T* memarray(address_t addr, size_t len, size_t maxbytes = 16ul << 20) const;
+		T* memarray(address_t addr, uint64_t len, size_t maxbytes = 16ul << 20) const;
 
 		// Try viewing a dynamically-sized array of T from a known-sequential virtual memory region
 		// Returns nullptr if the memory region is not sequential or too large
 		template <typename T>
-		T* try_memarray(address_t addr, size_t len, size_t maxbytes = 16ul << 20) const;
+		T* try_memarray(address_t addr, uint64_t len, uint64_t maxbytes = 16ul << 20) const;
 		// Read zero-terminated string directly from guests memory, into an owning std::string
 		std::string memstring(address_t addr, size_t maxlen = 16384) const;
 		size_t strlen(address_t addr, size_t maxlen = 16384) const;
@@ -193,8 +195,8 @@ namespace riscv
 			return address / Page::size();
 		}
 
-		void  set_page_attr(address_t, size_t len, PageAttributes);
-		void  free_pages(address_t, size_t len);
+		void  set_page_attr(address_t, uint64_t len, PageAttributes);
+		void  free_pages(address_t, uint64_t len);
 		std::string get_page_info(address_t addr) const;
 
 #ifdef RISCV_VIRTUAL_PAGING
@@ -358,7 +360,7 @@ namespace riscv
 			std::function<void(T&, const uint8_t*, size_t)> callback);
 		// ELF stuff
 		using Elf = typename riscv::Elf<W>;
-		template <typename T> T* elf_offset(size_t ofs) const {
+		template <typename T> T* elf_offset(uint64_t ofs) const {
 			if (ofs + sizeof(T) >= ofs && ofs + sizeof(T) <= m_binary.size())
 				return (T*) &m_binary[ofs];
 #if __cpp_exceptions

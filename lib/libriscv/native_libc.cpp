@@ -81,9 +81,9 @@ void Machine<W>::setup_native_heap_internal(const size_t syscall_base)
 	Machine<W>::install_syscall_handler(syscall_base+0,
 	[] (Machine<W>& machine)
 	{
-		const size_t len = machine.sysarg(0);
+		const address_t len = machine.sysarg(0);
 		const address_t data = machine.arena().malloc(len);
-		HPRINT("SYSCALL malloc(%zu) = 0x%lX\n", len, (long)data);
+		HPRINT("SYSCALL malloc(%zu) = 0x%lX\n", (size_t)len, (long)data);
 		machine.set_result(data);
 		machine.penalize(COMPLEX_CALL_PENALTY);
 	});
@@ -94,8 +94,8 @@ void Machine<W>::setup_native_heap_internal(const size_t syscall_base)
 		const auto [count, size] =
 			machine.template sysargs<address_type<W>, address_type<W>> ();
 		// The multiplication must not be allowed to overflow
-		const size_t len = size_t(count) * size_t(size);
-		if (UNLIKELY(count != 0 && size != 0 && len / size_t(count) != size_t(size))) {
+		const address_t len = count * size;
+		if (UNLIKELY(count != 0 && len / count != size)) {
 			machine.set_result(0);
 			machine.penalize(COMPLEX_CALL_PENALTY);
 			return;

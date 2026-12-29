@@ -1,7 +1,7 @@
 #pragma once
 
 template <int W> inline
-void Memory<W>::memset(address_t dst, uint8_t value, size_t len)
+void Memory<W>::memset(address_t dst, uint8_t value, uint64_t len)
 {
 #ifndef RISCV_VIRTUAL_PAGING
 	if (UNLIKELY(dst + len > memory_arena_size() || dst + len < dst || dst < initial_rodata_end()))
@@ -11,7 +11,7 @@ void Memory<W>::memset(address_t dst, uint8_t value, size_t len)
 	while (len > 0)
 	{
 		const size_t offset = dst & (Page::size()-1); // offset within page
-		const size_t size = std::min(Page::size() - offset, len);
+		const size_t size = std::min<uint64_t>(Page::size() - offset, len);
 		auto& page = this->create_writable_pageno(dst / Page::size(), size != Page::size());
 
 		std::memset(page.data() + offset, value, size);
@@ -73,7 +73,7 @@ void Memory<W>::memcpy_out(void* vdst, address_t src, size_t len) const
 }
 
 template <int W> inline
-bool Memory<W>::try_memmove(address_t dst, address_t src, size_t len)
+bool Memory<W>::try_memmove(address_t dst, address_t src, uint64_t len)
 {
 	if (dst == src || len == 0)
 		return true;
@@ -164,7 +164,7 @@ std::string_view Memory<W>::memstring_view(address_t addr, size_t max_len) const
 
 template <int W> inline
 riscv::Buffer Memory<W>::membuffer(address_t addr,
-	const size_t datalen, const size_t maxlen) const
+	const uint64_t datalen, const size_t maxlen) const
 {
 	riscv::Buffer result;
 
@@ -190,13 +190,13 @@ riscv::Buffer Memory<W>::membuffer(address_t addr,
 
 	const size_t offset = addr & (Page::size()-1);
 	auto* start = (const char*) &page.data()[offset];
-	const size_t page_bytes = std::min(Page::size() - offset, datalen);
+	const size_t page_bytes = std::min<uint64_t>(Page::size() - offset, datalen);
 
 	result.append_page(start, page_bytes);
 	// slow-path: cross page-boundary
 	while (result.size() < datalen)
 	{
-		const size_t max_bytes = std::min(Page::size(), datalen - result.size());
+		const size_t max_bytes = std::min<uint64_t>(Page::size(), datalen - result.size());
 		pageno ++;
 		const Page& slow_page = this->get_readable_pageno(pageno);
 
@@ -209,7 +209,7 @@ riscv::Buffer Memory<W>::membuffer(address_t addr,
 }
 
 template <int W> inline
-std::string_view Memory<W>::memview(address_t addr, size_t len, size_t maxlen) const
+std::string_view Memory<W>::memview(address_t addr, uint64_t len, size_t maxlen) const
 {
 	if (UNLIKELY(len > maxlen))
 		protection_fault(addr);
@@ -222,7 +222,7 @@ std::string_view Memory<W>::memview(address_t addr, size_t len, size_t maxlen) c
 		const address_t window = memory_arena_read_boundary();
 		if (LIKELY(offset < window && len <= window - offset)) {
 			auto* begin = &((const char *)m_arena.data)[RISCV_SPECSAFE(addr)];
-			return {begin, len};
+			return {begin, size_t(len)};
 		}
 	}
 
@@ -237,7 +237,7 @@ std::string_view Memory<W>::memview(address_t addr, size_t len, size_t maxlen) c
 }
 
 template <int W> inline
-std::string_view Memory<W>::writable_memview(address_t addr, size_t len, size_t maxlen) const
+std::string_view Memory<W>::writable_memview(address_t addr, uint64_t len, size_t maxlen) const
 {
 	if (UNLIKELY(len > maxlen))
 		protection_fault(addr);
@@ -250,7 +250,7 @@ std::string_view Memory<W>::writable_memview(address_t addr, size_t len, size_t 
 		const address_t window = memory_arena_write_boundary();
 		if (LIKELY(offset < window && len <= window - offset)) {
 			char* begin = &((char *)m_arena.data)[RISCV_SPECSAFE(addr)];
-			return {begin, len};
+			return {begin, size_t(len)};
 		}
 	}
 
@@ -286,7 +286,7 @@ std::array<T, N>* Memory<W>::memarray(address_t addr) const
 
 template <int W>
 template <typename T>
-T* Memory<W>::memarray(address_t addr, size_t count, size_t maxbytes) const
+T* Memory<W>::memarray(address_t addr, uint64_t count, size_t maxbytes) const
 {
 	// Special case: empty array - NOT DEREFERENCABLE
 	if (count != 0 && addr % alignof(T) != 0)
@@ -311,7 +311,7 @@ T* Memory<W>::memarray(address_t addr, size_t count, size_t maxbytes) const
 
 template <int W>
 template <typename T>
-T* Memory<W>::try_memarray(address_t addr, size_t count, size_t maxbytes) const
+T* Memory<W>::try_memarray(address_t addr, uint64_t count, uint64_t maxbytes) const
 {
 	if (count == 0)
 		return nullptr;
@@ -320,7 +320,7 @@ T* Memory<W>::try_memarray(address_t addr, size_t count, size_t maxbytes) const
 	if (UNLIKELY(count > maxbytes / sizeof(T)))
 		protection_fault(addr);
 
-	const size_t len = count * sizeof(T);
+	const uint64_t len = count * sizeof(T);
 
 	if (addr % alignof(T) != 0)
 		protection_fault(addr);
@@ -349,7 +349,7 @@ T* Memory<W>::try_memarray(address_t addr, size_t count, size_t maxbytes) const
 
 template <int W>
 template <typename T> inline
-std::span<T> Memory<W>::memspan(address_t addr, size_t count, size_t maxlen) const
+std::span<T> Memory<W>::memspan(address_t addr, uint64_t count, size_t maxlen) const
 {
 	if (addr % alignof(T) != 0)
 		protection_fault(addr);
@@ -364,11 +364,11 @@ std::span<T> Memory<W>::memspan(address_t addr, size_t count, size_t maxlen) con
 	if constexpr (std::is_const_v<T>) {
 		auto view = memview(addr, count * sizeof(T), maxlen);
 		if (view.size() == count * sizeof(T) && uintptr_t(view.data()) % alignof(T) == 0)
-			return {(const T *)view.data(), count};
+			return {(const T *)view.data(), size_t(count)};
 	} else {
 		auto view = writable_memview(addr, count * sizeof(T), maxlen);
 		if (view.size() == count * sizeof(T) && uintptr_t(view.data()) % alignof(T) == 0)
-			return {(T *)view.data(), count};
+			return {(T *)view.data(), size_t(count)};
 	}
 
 	// It's too dangerous to return an empty span here
@@ -407,7 +407,7 @@ size_t Memory<W>::strlen(address_t addr, size_t maxlen) const
 }
 
 template <int W> inline
-int Memory<W>::memcmp(address_t p1, address_t p2, size_t len) const
+int Memory<W>::memcmp(address_t p1, address_t p2, uint64_t len) const
 {
 	if (UNLIKELY(p1 + len < p1))
 		protection_fault(p1);
@@ -467,7 +467,7 @@ int Memory<W>::memcmp(address_t p1, address_t p2, size_t len) const
 #endif
 }
 template <int W> inline
-int Memory<W>::memcmp(const void* ptr1, address_t p2, size_t len) const
+int Memory<W>::memcmp(const void* ptr1, address_t p2, uint64_t len) const
 {
 	if (UNLIKELY(p2 + len < p2))
 		protection_fault(p2);
@@ -567,7 +567,7 @@ void Memory<W>::memcpy(
 
 template <int W> inline
 size_t Memory<W>::gather_buffers_from_range(
-	size_t cnt, vBuffer buffers[], address_t addr, size_t len) const
+	size_t cnt, vBuffer buffers[], address_t addr, uint64_t len) const
 {
 	if (len == 0)
 		return 0;
@@ -585,7 +585,7 @@ size_t Memory<W>::gather_buffers_from_range(
 	while (len != 0)
 	{
 		const size_t offset = addr & (Page::SIZE-1);
-		const size_t size = std::min(Page::SIZE - offset, len);
+		const size_t size = std::min<uint64_t>(Page::SIZE - offset, len);
 		auto& page = get_readable_pageno(page_number(addr));
 
 		auto* ptr = (char*) &page.data()[offset];
@@ -613,7 +613,7 @@ size_t Memory<W>::gather_buffers_from_range(
 
 template <int W> inline
 size_t Memory<W>::gather_writable_buffers_from_range(
-	size_t cnt, vBuffer buffers[], address_t addr, size_t len)
+	size_t cnt, vBuffer buffers[], address_t addr, uint64_t len)
 {
 	if (len == 0)
 		return 0;
@@ -631,7 +631,7 @@ size_t Memory<W>::gather_writable_buffers_from_range(
 	while (len != 0)
 	{
 		const size_t offset = addr & (Page::SIZE-1);
-		const size_t size = std::min(Page::SIZE - offset, len);
+		const size_t size = std::min<uint64_t>(Page::SIZE - offset, len);
 		auto& page = create_writable_pageno(page_number(addr));
 
 		auto* ptr = (char*) &page.data()[offset];
